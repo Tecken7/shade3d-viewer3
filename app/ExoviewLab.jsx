@@ -723,7 +723,107 @@ function ArtheticSceneColorPicker({
             </div>
         </div>;
 }
+
+function cleanFolders(groups, files) {
+  const available = new Set(files.map(f => f.path));
+  return groups.flatMap(group => {
+    const paths = group.paths.filter(path => available.delete(path));
+    return paths.length > 1 ? [{ ...group, paths }] : [];
+  });
+}
+
+function linkFolders(groups, source, target) {
+  if (source === target) return groups;
+  const destination = groups.find(g => g.paths.includes(target));
+  if (destination?.paths.includes(source)) return groups;
+  const next = groups.map(g => ({ ...g, paths: g.paths.filter(p => p !== source) }))
+    .filter(g => g.paths.length > 1);
+  if (!target) return next;
+  if (destination) return next.map(g => g.id === destination.id
+    ? { ...g, paths: [...g.paths, source] } : g);
+  let id = 1;
+  while (groups.some(g => g.id === id || g.name === "Složka " + id)) id++;
+  return [...next, { id, name: "Složka " + id, paths: [target, source], closed: false }];
+}
+
+function readFolders(saved, files) {
+  if (!Array.isArray(saved)) return [];
+  return cleanFolders(saved.slice(0, files.length).flatMap((g, i) =>
+    Array.isArray(g?.indices) ? [{
+      id: i + 1, name: typeof g.name === "string" && g.name.trim() ? g.name.trim().slice(0,48) : "Složka " + (i+1),
+      closed: g.closed === true,
+      paths: g.indices.filter(Number.isInteger).map(j => files[j]?.path)
+    }] : []), files);
+}
+
+function writeFolders(groups, files) {
+  return cleanFolders(groups, files).map(({name, closed, paths}) => ({
+    name, closed, indices: paths.map(p => files.findIndex(f => f.path === p))
+  }));
+}
+
+function SceneFolderList({files, folders, update, dropProps, colors, visible, paint, show, children}) {
+  const [picker, setPicker] = React.useState(null);
+  const rendered = new Set();
+  function item(file, inside) {
+    return <div key={file.path} className="cc-leaf" {...dropProps(file)}>
+      {children(file,files.indexOf(file),inside)}
+      {inside && <button className="cc-out" title="Vyjmout ze složky" aria-label={"Vyjmout ze složky " + getFileName(file)}
+        onClick={() => update(gs => linkFolders(gs,file.path,null))}>↗</button>}
+    </div>;
+  }
+  return <><style>{`
+    .cc-leaf,.cc-folder{position:relative;min-width:0;border-radius:12px}
+    .cc-folder{background:#ffffff08;border:1px solid #ffffff1c;padding:8px}
+    .cc-head{display:flex;align-items:center;gap:5px}
+    .cc-head button,.cc-out{display:grid;place-items:center;flex:none;width:26px;height:25px;border:1px solid #ffffff14;background:#ffffff06;border-radius:7px;color:#ccc;padding:0;transition:.18s}
+    .cc-head button:hover,.cc-out:hover{background:#ffffff19;color:white}
+    .cc-head button:first-child{width:37px;display:flex;justify-content:center;gap:3px;background:none;border:none}
+    .cc-head input{min-width:0;flex:1;background:none;border:0;border-radius:5px;color:#eee;font:600 12px Inter,sans-serif;padding:5px}
+    .cc-head input:focus{background:#ffffff12;outline:1px solid #ffffff40}
+    .cc-head small{color:#aaa;font:11px Inter,sans-serif;margin-right:3px}
+    .cc-grip{color:#888;font-size:14px;user-select:none}
+    .cc-out{position:absolute;right:9px;top:11px;width:23px;height:23px}
+    .cc-contents{display:grid;gap:7px;margin:9px 0 0 8px;padding-left:7px;border-left:1px solid #ffffff20}
+    .case-scene-editor [data-cc-over]{outline:1px solid #97bcff!important;outline-offset:-2px;background:#6199ff24!important}
+    .cc-badge{position:absolute;top:8px;left:8px;font-size:10px;padding:4px 6px;border-radius:6px;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#25262be8;color:#ddd;pointer-events:none}
+  `}</style>
+  {files.map(file => {
+    const g = folders.find(group => group.paths.includes(file.path));
+    if (!g) return item(file,false);
+    if (rendered.has(g.id)) return null;
+    rendered.add(g.id);
+    const members = g.paths.map(p => files.find(f => f.path === p));
+    const names = members.map(getFileName);
+    const shown = names.some(n => visible[n] !== false);
+    const tint = members.filter(f => !f.photo).map(getFileName);
+    const color = colors[tint[0]] || getCaseCloudDefaultColor(tint[0] || "");
+    const edit = changes => update(gs => gs.map(x => x.id === g.id ? {...x,...changes} : x));
+    return <div key={"group"+g.id} className="cc-folder" {...dropProps(file)}>
+      <div className="cc-head">
+        <button aria-expanded={!g.closed} title={g.closed?"Rozbalit složku":"Sbalit složku"} onClick={()=>edit({closed:!g.closed})}>
+          {g.closed?"›":"⌄"}<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 5Q3 4 5 4H10L13 7H20Q21 7 21 9V18Q21 20 19 20H5Q3 20 3 18Z"/></svg>
+        </button>
+        <input aria-label="Název složky" maxLength={48} value={g.name} onChange={e=>edit({name:e.target.value})}
+          onBlur={()=>edit({name:g.name.trim() || "Složka "+g.id})} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur()}} />
+        <small>{names.length}</small>
+        {!!tint.length && <button title="Barva celé složky" aria-expanded={picker===g} onClick={()=>setPicker(picker===g?null:g)}>
+          <span style={{background:color,width:16,height:14,borderRadius:4}}/></button>}
+        <button title={shown?"Skrýt složku":"Zobrazit složku"} onClick={()=>show(names,!shown)}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/>{!shown&&<path d="M2 2L22 22"/>}</svg>
+        </button>
+        <button title="Rozpustit složku a ponechat soubory" onClick={()=>update(gs=>gs.filter(x=>x.id!==g.id))}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M10 6l2-2a5 5 0 017 7l-2 2M14 18l-2 2a5 5 0 01-7-7l2-2M3 3l18 18"/></svg>
+        </button>
+      </div>
+      {picker===g && <ArtheticSceneColorPicker value={color} onChange={v=>paint(tint,v)}/>}
+      {!g.closed && <div className="cc-contents">{members.map(f=>item(f,true))}</div>}
+    </div>;
+  })}</>;
+}
+
 function SceneFilePicker({
+  dropProps, folderName,
   files,
   archives,
   selected,
@@ -948,9 +1048,11 @@ function SceneFilePicker({
       className={`scene-file-card${checked ? " is-selected" : ""}`}
       title={name}
       draggable
+      {...(kind !== "dicom" && dropProps(att))}
       onDragStart={(event) => startCardDrag(event, att, kind)}
       onDragEnd={endCardDrag}
     >
+      {folderName(att) && <span className="cc-badge">{folderName(att)}</span>}
                                             <input
       type="checkbox"
       aria-label={kind === "dicom" ? `CT: ${name}` : name}
@@ -1305,6 +1407,64 @@ function SceneCreatorWidget({
   const pendingDerivedFlushRequestRef = React.useRef(null);
   const derivedFlushFallbackTimerRef = React.useRef(null);
   const [selectedFiles, setSelectedFiles] = React.useState([]);
+  const [folders, setFolders] = React.useState([]);
+  const rowDrag = React.useRef(null);
+  const targetNode = React.useRef(null);
+  const clearTarget = React.useCallback(() => {
+    targetNode.current?.removeAttribute("data-cc-over");
+    targetNode.current = null;
+  }, []);
+  const endRow = React.useCallback(() => { rowDrag.current = null; clearTarget(); }, [clearTarget]);
+  React.useEffect(() => {
+    window.addEventListener("dragend",endRow);
+    window.addEventListener("blur",endRow);
+    return () => {
+      window.removeEventListener("dragend",endRow);
+      window.removeEventListener("blur",endRow);
+    };
+  },[endRow]);
+  React.useEffect(() => {
+    setFolders(gs => gs.every(g => g.paths.every(p => selectedFiles.some(f=>f.path===p))) ? gs : cleanFolders(gs,selectedFiles));
+  },[selectedFiles]);
+  const activeFolders = React.useMemo(() => folders.filter(g => g.paths.every(p => selectedFiles.some(f=>f.path===p))),[folders,selectedFiles]);
+  function dropProps(target) {
+    function source() {
+      const current = sceneDragRef.current;
+      const f = rowDrag.current || (current?.kind !== "dicom" && current?.attachment);
+      if (!f?.path || f.exo || target.exo || target.path===f.path ||
+          folders.some(g=>g.paths.includes(f.path) && g.paths.includes(target.path))) return null;
+      return f;
+    }
+    return {
+      onDragOver(e) {
+        if (!source()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = rowDrag.current ? "move" : "copy";
+        if (targetNode.current!==e.currentTarget) {
+          clearTarget();
+          targetNode.current=e.currentTarget;
+          e.currentTarget.setAttribute("data-cc-over","");
+        }
+      },
+      onDragLeave(e) {
+        if (targetNode.current===e.currentTarget && !e.currentTarget.contains(e.relatedTarget)) clearTarget();
+      },
+      onDrop(e) {
+        const f = source();
+        if (!f) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedFiles(prev=>[...prev,...[target,f].filter(x=>!prev.some(y=>y.path===x.path))]);
+        setFolders(gs=>linkFolders(gs,f.path,target.path));
+        endRow();
+        finishSceneDrag();
+      }
+    };
+  }
+  function batch(setter,names,value) {
+    setter(prev=>({...prev,...Object.fromEntries(names.map(n=>[n,value]))}));
+  }
   const [selectedDicom, setSelectedDicom] = React.useState(null);
   const [dicomPreviews, setDicomPreviews] = React.useState({});
   const [dicomSettings, setDicomSettings] = React.useState({
@@ -1412,6 +1572,7 @@ function SceneCreatorWidget({
     const chosen = items.filter((f) => f.selected !== false);
     setParts(items);
     setSelectedFiles(chosen);
+    setFolders(readFolders(options.folders, chosen));
     setCamera(cam);
     setRev((v) => v + 1);
     setCutout(options.cut !== false);
@@ -1689,7 +1850,7 @@ function SceneCreatorWidget({
       snapshot.current = null;
       clearTimeout(timer);
       try {
-        const payload = { version: "ARTHETIC-exo-1", camera: snap.camera, cut: cutout, files: [] }, zip = {};
+        const payload = { version: "ARTHETIC-exo-1", camera: snap.camera, cut: cutout, folders: writeFolders(folders,selectedFiles), files: [] }, zip = {};
         for (const [i, f] of selectedFiles.entries()) {
           const n = f.name, key = "model-" + i + (f.photo ? ".photo" : "." + n.split(".").pop());
           zip[key] = new Uint8Array(await f.blob.arrayBuffer());
@@ -2010,6 +2171,8 @@ function SceneCreatorWidget({
         setDraggedSceneFile({ attachment, kind });
       }}
       onSceneDragEnd={finishSceneDrag}
+      dropProps={dropProps}
+      folderName={f=>activeFolders.find(g=>g.paths.includes(f.path))?.name}
       files={valid3DFiles}
       archives={dicomArchives}
       selected={selectedFiles}
@@ -2053,7 +2216,7 @@ function SceneCreatorWidget({
         fontWeight: 600
       }}
     >
-                                VZHLED SOUBORŮ
+                                VZHLED SOUBORŮ {selectedFiles.length>1 && <span style={{fontWeight:400,fontSize:10,float:"right"}}>Přetažením na sebe vytvoříte složku</span>}
                             </div>
                             <div
       style={{
@@ -2398,7 +2561,11 @@ function SceneCreatorWidget({
                                             </div>
                                         </div>
                                     </div>}
-                                {selectedFiles.map((f, idx) => {
+                                <SceneFolderList files={selectedFiles} folders={activeFolders} update={setFolders}
+      dropProps={dropProps} colors={colorsByName} visible={visByName}
+      show={(names,v)=>batch(setVisByName,names,v)}
+      paint={(names,v)=>{batch(setColorsByName,names,v);batch(setVcByName,names,false)}}>
+      {(f, idx, inside) => {
       const fName = getFileName(f);
       const uniqueKey = f.path || `sel-${idx}`;
       const isVisible = visByName[fName] ?? true;
@@ -2428,7 +2595,14 @@ function SceneCreatorWidget({
                                             <div
         role="button"
         tabIndex={0}
-        onClick={toggleMaterialOpen}
+        draggable
+      onDragStart={e=>{
+        rowDrag.current=f;
+        e.dataTransfer.effectAllowed="move";
+        e.dataTransfer.setData("application/x-arthetic-layer","layer");
+      }}
+      onDragEnd={endRow}
+      onClick={toggleMaterialOpen}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
@@ -2436,7 +2610,7 @@ function SceneCreatorWidget({
           }
         }}
         aria-expanded={isColorOpen}
-        title="Kliknutím otevřít barvu, Roughness a Metalness"
+        title="Přetáhnout na soubor nebo složku · Kliknutím upravit vzhled"
         style={{
           display: "flex",
           alignItems: "center",
@@ -2445,9 +2619,9 @@ function SceneCreatorWidget({
           marginBottom: 7,
           padding: "3px 2px",
           borderRadius: 8,
-          cursor: "pointer"
+          cursor: "grab", paddingRight: inside ? 30 : 2
         }}
-      >
+      ><span className="cc-grip" aria-hidden="true">⠿</span>
                                                 <div
         style={{
           flex: 1,
@@ -2864,7 +3038,8 @@ function SceneCreatorWidget({
                                                 </div>
                                             </div>
                                         </div>;
-    })}
+      }}
+      </SceneFolderList>
                             </div>
                         </div>}
                 </div>
