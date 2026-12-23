@@ -6371,6 +6371,25 @@ function SmileRows({photo,change}) {
   })}</>
 }
 
+// Keep the full wordmark (160 x 65 at the default width) clear of the portrait.
+function portraitZoom(width,height,w,h) {
+  const footer=Math.min(88,height*.32)
+  return Math.min(width*.92/w,(height-2*footer)/h)
+}
+function sceneOpeningCamera(saved,portrait) {
+  if(!portrait)return saved
+  if(!saved?.matrix || !saved?.canvasSize || !(saved.zoom>0))return portrait
+  const [width,height]=saved.canvasSize
+  const [w,h]=portrait.photoSize
+  // The original Exoview import camera targets teeth, before any user interaction.
+  if(!saved.caseCloudView && width===1000 && height===1000)return portrait
+  const centered={...portrait,canvasSize:saved.canvasSize}
+  for(const zoom of [portraitZoom(width,height,w,h),.92*Math.min(width/w,height/h)]){
+    if(!cameraChanged({...centered,zoom},saved,1e-4))return portrait
+  }
+  return saved
+}
+
 function CustomCameraSetter({ camState, triggerKey, onFramed, setTarget }) {
   const { camera, size } = useThree()
   
@@ -6385,7 +6404,7 @@ function CustomCameraSetter({ camState, triggerKey, onFramed, setTarget }) {
     
     if (camState.photoSize) {
       const [w,h]=camState.photoSize
-      camera.zoom=.92*Math.min(size.width/w,size.height/h)
+      camera.zoom=portraitZoom(size.width,size.height,w,h)
     } else if (camState.zoom) {
        if (camState.canvasSize) {
           const savedMin = Math.min(camState.canvasSize[0], camState.canvasSize[1])
@@ -6440,6 +6459,7 @@ function ViewStateSync({ trackballRef, getViewerState }) {
         camera.updateMatrixWorld(true)
         
         const camData = {
+          caseCloudView: true,
           matrix: camera.matrix.toArray(),
           up: [camera.up.x, camera.up.y, camera.up.z],
           zoom: camera.zoom,
@@ -16429,6 +16449,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       : []
     if (savedDisplayModels.length) {
       setGhostModes(files.map((file) => {
+        if(typeof file.gh === "boolean")return file.gh
         const saved = savedDisplayModels.find((entry) =>
           entry?.file === file.url || entry?.file === file.rawName || entry?.file === file.name || stripExt(entry?.file || '') === file.name
         )
@@ -17103,7 +17124,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       right: logoCfg.pos === "br" ? 12 : "auto",
       transform: `${logoCfg.pos === "bc" ? "translateX(-50%) " : ""}translateY(${(sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? 5 : 0}px)`,
       transition: (sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? "none" : "opacity .48s ease-in, transform .48s ease-in",
-      width: logoCfg.width, opacity: (sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? 0 : logoCfg.opacity, zIndex: 0,
+      width: logoCfg.width, opacity: (sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? 0 : logoCfg.opacity, zIndex: 2,
       pointerEvents: "none", userSelect: "none", filter: "drop-shadow(0 0 1px rgba(0,0,0,.25))",
     }}/>
   )
@@ -17747,7 +17768,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       `}} />
   )
 
-  const frameKey = allLoaded && !didInitialFrame ? `frame-${files.length}` : ""
+  const frameKey = allLoaded && !pendingPhoto && !didInitialFrame ? `frame-${files.length}` : ""
   const sceneReadyForDicom = (files.length === 0 || (allLoaded && didInitialFrame)) &&
     !isCalculatingHeatmap && !isCalculatingComparison && !restoringAnalysisMode
 
@@ -20110,7 +20131,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
 
         {frameKey && initialCameraState && !alignmentMode && (
           <CustomCameraSetter
-            camState={showPortrait ? portrait : initialCameraState}
+            camState={sceneOpeningCamera(initialCameraState,showPortrait ? portrait : null)}
             triggerKey={frameKey}
             onFramed={() => setDidInitialFrame(true)}
             setTarget={setCameraTarget}
