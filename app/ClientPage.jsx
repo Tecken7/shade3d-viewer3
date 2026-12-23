@@ -1,6 +1,7 @@
 "use client"
 
 import { installClickSlop } from "./viewer/click-slop.mjs"
+import ExoviewPhoto from "./ExoviewPhoto"
 import { captureModelFade, applyModelFade, restoreModelFade } from "./viewer/model-fade.mjs"
 import repairToolbarStyles from "./RepairToolbar.module.css"
 import ViewerBackButton from "./ViewerBackButton"
@@ -12762,6 +12763,8 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
     setTrackballResetNonce(value => value + 1)
   }, [])
   const [didInitialFrame, setDidInitialFrame] = useState(false)
+  const [exoPhoto, setExoPhoto] = useState(null)
+  const exoRevision = useRef(null)
   const [initialCameraState, setInitialCameraState] = useState(null)
   
   const [loadedUrls, setLoadedUrls] = useState(new Set())
@@ -16880,7 +16883,25 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       applyLivePayload(payload)
       if (Array.isArray(payload.files)) liveFilesRef.current = payload.files
     }
-    const onMsg = (e) => { const d = e.data; if (d && d.protocolVersion !== 1 && LIVE_MSG_TYPES.has(d.type) && d.payload) liveApplyRef.current(d.payload) }
+    const onMsg = (e) => {
+      const d = e.data
+      const lab = getParam("exoLab") === "1"
+      if (lab && (e.source !== window.parent || e.origin !== location.origin)) return
+      if (!d || d.protocolVersion === 1 || !LIVE_MSG_TYPES.has(d.type) || !d.payload) return
+      liveApplyRef.current(d.payload)
+      const ex = lab && d.payload.exoview
+      if (ex) {
+        setExoPhoto(previous => stableSceneValue(previous, ex.photo || null))
+        if (ex.revision !== exoRevision.current) {
+          exoRevision.current = ex.revision
+          setIsAutoRotating(false)
+          setInitialCameraState(ex.camera)
+          setDidInitialFrame(false)
+          rootGroupRef.current?.position.set(0,0,0)
+          rootGroupRef.current?.quaternion.identity()
+        }
+      }
+    }
     window.addEventListener("message", onMsg)
     return () => window.removeEventListener("message", onMsg)
   }, [files, applyDicomSource, hasTexMap])
@@ -19667,6 +19688,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         <AutoRotateScene enabled={!standaloneToolMode && !alignmentMode && !trimMode && !repairMode && !sliceAwaiting && !sliceDrawing && isAutoRotating} target={cameraTarget} speedFactor={spinSpeed} />
 
         <group ref={rootGroupRef}>
+        {exoPhoto && !cadStandalone && !alignmentMode && !trimMode && !repairMode && <ExoviewPhoto file={exoPhoto} />}
           <Suspense fallback={null}>
             {files.map((f, i) => (
               <AnyModel
