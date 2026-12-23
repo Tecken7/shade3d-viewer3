@@ -6355,6 +6355,22 @@ function AutoCenterAndFrame({ rootRef, triggerKey, onFramed, margin = 1.12, isMo
 }
 
 /* ---------- Nasazení uložené kamery ---------- */
+function SmileRows({photo,change}) {
+  const original=photo.smileVisible??(photo.cut===false&&photo.v!==false)
+  return <>{["Fotografie","Původní úsměv"].map((label,i)=>{
+    const visible=i?original:photo.v!==false,opacity=i?(photo.smileOpacity??1):(photo.o??1)
+    return <div key={label} className="control-row" style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) 32px",alignItems:"center",gap:8,margin:"7px 0",padding:"9px 10px",borderRadius:11,background:"rgba(255,255,255,.025)",border:"1px solid rgba(255,255,255,.065)"}}>
+      <span style={{fontWeight:600,fontSize:12,color:"#ddd"}}>{label}</span>
+      <span style={{fontSize:11,color:"#aaa",textAlign:"center",fontVariantNumeric:"tabular-nums"}}>{Math.round(opacity*100)}%</span>
+      <input className="slider" aria-label={"Krytí – "+label} type="range" min={0} max={1} step={.01} value={opacity} style={{width:"100%",minWidth:0,accentColor:"#fff",cursor:"pointer",opacity:visible?1:.5}} onChange={e=>change(i,true,Number(e.target.value))}/>
+      <button type="button" aria-label={(visible?"Skrýt – ":"Zobrazit – ")+label} aria-pressed={visible} title={(visible?"Skrýt – ":"Zobrazit – ")+label} onClick={()=>change(i,!visible,!visible&&!opacity?1:opacity)}
+       style={{display:"grid",placeItems:"center",cursor:"pointer",width:32,height:24,padding:0,background:"#ffffff07",border:"1px solid #ffffff17",borderRadius:7,color:visible?"white":"#898989"}}>
+       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>{!visible&&<path d="M3 3L21 21"/>}</svg>
+      </button>
+    </div>
+  })}</>
+}
+
 function CustomCameraSetter({ camState, triggerKey, onFramed, setTarget }) {
   const { camera, size } = useThree()
   
@@ -12768,7 +12784,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
   const [didInitialFrame, setDidInitialFrame] = useState(false)
   const [exoPhoto, setExoPhoto] = useState(null)
   const [portrait,setPortrait] = useState(null)
-  const showPortrait = !!portrait && portrait.u===exoPhoto?.u && exoPhoto.v!==false
+  const showPortrait = !!portrait && portrait.u===exoPhoto?.u
   const [sceneFolders, setSceneFolders] = useState([])
   const [expandedTint,setExpandedTint] = useState(null)
   const editorAssets = useRef(new Map())
@@ -17210,10 +17226,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
   ) : (
     <>
       {dicomControls}
-      {exoPhoto && <div style={{display:"flex",gap:6,marginBottom:10}}>
-        <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,v:!p.v}))}>{exoPhoto.v?"Skrýt fotografii":"Zobrazit fotografii"}</button>
-        <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,cut:!p.cut}))}>{exoPhoto.cut?"Původní úsměv":"3D návrh"}</button>
-      </div>}
+      {exoPhoto && <SmileRows photo={exoPhoto} change={(i,v,o)=>setExoPhoto(p=>i?{...p,smileVisible:v,smileOpacity:o}:{...p,v,o})}/>}
       {renderSceneFolders((f, i) => {
         const isTexAvailable = !!hasTexMap[f.url]
         const alignedInfo = alignedExportsByUrl[f.url] || null
