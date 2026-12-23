@@ -1,6 +1,7 @@
 "use client"
 
 import { installClickSlop } from "./viewer/click-slop.mjs"
+import ExoviewPhoto from "./ExoviewPhoto"
 import { captureModelFade, applyModelFade, restoreModelFade } from "./viewer/model-fade.mjs"
 import repairToolbarStyles from "./RepairToolbar.module.css"
 import ViewerBackButton from "./ViewerBackButton"
@@ -12762,6 +12763,60 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
     setTrackballResetNonce(value => value + 1)
   }, [])
   const [didInitialFrame, setDidInitialFrame] = useState(false)
+  const [exoPhoto, setExoPhoto] = useState(null)
+  const [sceneFolders, setSceneFolders] = useState([])
+  const [expandedTint,setExpandedTint] = useState(null)
+  const editorAssets = useRef(new Map())
+  useEffect(() => {
+    const cache = editorAssets.current
+    return () => {cache.forEach(url=>URL.revokeObjectURL(url));cache.clear()}
+  }, [])
+  async function getPrivateScene(scene,revision) {
+    if (window.parent===window) throw Error("CC_ACCESS")
+    const id=crypto.randomUUID()
+    const result=await new Promise((resolve,reject)=>{
+      function finish(value) {
+        clearTimeout(timer)
+        window.removeEventListener("message",receive)
+        if(value)resolve(value)
+        else reject(Error("CC_ACCESS"))
+      }
+      function receive(e) {
+        if (e.source!==window.parent||!["https://www.arthetic.cz","https://arthetic.cz"].includes(e.origin)||
+            e.data?.type!=="CC_SCENE_DATA"||e.data.id!==id)return
+        finish(e.data.manifest)
+      }
+      const timer=setTimeout(()=>finish(null),90000)
+      window.addEventListener("message",receive)
+      for (const origin of ["https://www.arthetic.cz","https://arthetic.cz"]) {
+        window.parent.postMessage({type:"CC_READ_SCENE",id,scene,revision},origin)
+      }
+    })
+    if (result.manifest_key!==revision)throw Error("CC_ACCESS")
+    function asset(file,key) {
+      if (!file?.sceneBlob)return file
+      const u=URL.createObjectURL(file.sceneBlob)
+      editorAssets.current.set(key,u)
+      const {sceneBlob,...settings}=file
+      return {...settings,u}
+    }
+    result.files=result.files.map((file,i)=>asset(file,"model"+i))
+    const photo=asset(result.exoview?.photo,"photo")
+    if(photo)setExoPhoto(photo)
+    return result
+  }
+  function loadSceneFolders(manifest, models) {
+    const taken = new Set()
+    const rows = Array.isArray(manifest?.folders) ? manifest.folders : []
+    setSceneFolders(rows.slice(0,models.length).flatMap((g,index)=>{
+      if (!Array.isArray(g?.indices)) return []
+      const urls = [...new Set(g.indices.filter(Number.isInteger).map(i=>models[i]?.url).filter(u=>u&&!taken.has(u)))]
+      if(urls.length<2)return []
+      urls.forEach(u=>taken.add(u))
+      return [{ index, urls, name: typeof g.name==="string" && g.name.trim() ? g.name.slice(0,48) : "Složka "+(index+1), closed: g.closed===true }]
+    }))
+  }
+  const exoRevision = useRef(null)
   const [initialCameraState, setInitialCameraState] = useState(null)
   
   const [loadedUrls, setLoadedUrls] = useState(new Set())
@@ -16717,15 +16772,17 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
           // kompatibilní: z jejich suffixu odvodíme base scene ID a pokud již má
           // záznam v DB, také je přesměrujeme na nejnovější revision.
           const resolvedScene = await resolveCaseCloudManifestKey(mId)
+          const manifestKey = resolvedScene.manifestKey || mId
+          const requestBust = getParam("v") || `${Date.now()}`
+          const manifestUrl = `${SUPABASE_URL}/storage/v1/object/public/${PUBLIC_BUCKET}/manifests/${encodeURIComponent(manifestKey)}.json?v=${encodeURIComponent(requestBust)}`
+          const stub = await fetchJSON(manifestUrl)
+          if(stub.caseCloudPrivate && getParam("mode")==="live" && window.parent!==window)return
+          const m = stub.caseCloudPrivate ? await getPrivateScene(resolvedScene.sceneId,manifestKey) : stub
           setCaseCloudContext({
             sceneId: resolvedScene.sceneId || getBaseCaseCloudSceneId(mId),
             labCaseId: resolvedScene.labCaseId || null,
             patientName: resolvedScene.patientName || null,
           })
-          const manifestKey = resolvedScene.manifestKey || mId
-          const requestBust = getParam("v") || `${Date.now()}`
-          const manifestUrl = `${SUPABASE_URL}/storage/v1/object/public/${PUBLIC_BUCKET}/manifests/${encodeURIComponent(manifestKey)}.json?v=${encodeURIComponent(requestBust)}`
-          const m = await fetchJSON(manifestUrl)
           const Fs = (m?.files || []).map((x, i) => ({
             url: x.u, name: stripExt(x.n) || `Model ${i + 1}`, rawName: x.n,
             c: x.c, o: typeof x.o === "number" ? clamp01(x.o) : 1,
@@ -16734,6 +16791,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             m: typeof x.m === "number" ? clamp01(x.m) : 0.5,
             vc: x.vc !== undefined ? !!x.vc : undefined, km: !!x.km, wf: !!x.wf, gh: x.gh !== undefined ? !!x.gh : undefined
           }))
+          loadSceneFolders(m, Fs)
           applyFiles(Fs, m?.title, m?.logo?.url, m?.lights?.headlight, m?.camera, m?.viewer_state)
           applyDicomSource(m?.dicom ? { ...m.dicom, prepareSurface: false } : null, { restored: true })
           if (typeof m?.lights?.intensity === "number") setSceneIntensity(clamp01(m.lights.intensity))
@@ -16751,6 +16809,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             m: typeof x.m === "number" ? clamp01(x.m) : 0.5,
             vc: x.vc !== undefined ? !!x.vc : undefined, km: !!x.km, wf: !!x.wf, gh: x.gh !== undefined ? !!x.gh : undefined
           }))
+          loadSceneFolders(m, Fs)
           applyFiles(Fs, m?.title, m?.logo?.url, null, m?.camera, m?.viewer_state)
           applyDicomSource(m?.dicom ? { ...m.dicom, prepareSurface: false } : null, { restored: true })
           if (typeof m?.lights?.intensity === "number") setSceneIntensity(clamp01(m.lights.intensity))
@@ -16786,7 +16845,8 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         setFiles([]); setColors([]); setOpacities([]); setVisibles([]); setRoughnesses([]); setMetalnesses([]); setVertexColors([]); setWireframes([])
       } catch (e) {
         console.error(e)
-        setFatal("Tento náhled není dostupný (chyba při načtení dat).")
+        if(e.message==="CC_ACCESS")setFatal("Soukromou scénu otevřete po přihlášení přes náhled na www.arthetic.cz.")
+        else setFatal("Tento náhled není dostupný (chyba při načtení dat).")
       } finally {
         setSceneManifestLoading(false)
       }
@@ -16880,7 +16940,43 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       applyLivePayload(payload)
       if (Array.isArray(payload.files)) liveFilesRef.current = payload.files
     }
-    const onMsg = (e) => { const d = e.data; if (d && d.protocolVersion !== 1 && LIVE_MSG_TYPES.has(d.type) && d.payload) liveApplyRef.current(d.payload) }
+    const onMsg = (e) => {
+      const d = e.data
+      const lab = getParam("exoLab") === "1"
+      if (lab && (e.source !== window.parent || e.origin !== location.origin)) return
+      if (!d || d.protocolVersion === 1 || !LIVE_MSG_TYPES.has(d.type) || !d.payload) return
+      const editor = getParam("mode")==="live" && e.source===window.parent &&
+        (["https://www.arthetic.cz","https://arthetic.cz"].includes(e.origin) || /^https:\/\/project-ltknql1yvksokmjgi79a\.framercanvas\.com$/.test(e.origin))
+      let payload = d.payload
+      if (payload.caseCloudAssets) {
+        if (!editor || !Array.isArray(payload.files)) return
+        const cache = editorAssets.current, keep = new Set()
+        const materialize = f => {
+          if (!f || !(f.sceneBlob instanceof Blob)) return f
+          const {sceneBlob, ...rest} = f
+          if (!cache.has(f.u)) cache.set(f.u, URL.createObjectURL(sceneBlob))
+          keep.add(f.u)
+          return {...rest, u:cache.get(f.u)}
+        }
+        const photos = payload.exoview ? {...payload.exoview,photo:materialize(payload.exoview.photo)} : null
+        payload = {...payload, files:payload.files.map(materialize), exoview:photos}
+        cache.forEach((url,k)=>{if(!keep.has(k)){cache.delete(k);URL.revokeObjectURL(url)}})
+        if (!photos) setExoPhoto(null)
+      }
+      liveApplyRef.current(payload)
+      const ex = (lab || editor) && payload.exoview
+      if (ex) {
+        setExoPhoto(previous => stableSceneValue(previous, ex.photo || null))
+        if (ex.revision !== exoRevision.current) {
+          exoRevision.current = ex.revision
+          setIsAutoRotating(false)
+          setInitialCameraState(ex.camera)
+          setDidInitialFrame(false)
+          rootGroupRef.current?.position.set(0,0,0)
+          rootGroupRef.current?.quaternion.identity()
+        }
+      }
+    }
     window.addEventListener("message", onMsg)
     return () => window.removeEventListener("message", onMsg)
   }, [files, applyDicomSource, hasTexMap])
@@ -17074,12 +17170,46 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
     </div>
   )
 
+  function renderSceneFolders(row) {
+    if (!sceneFolders.length) return files.map(row)
+    const emitted = new Set()
+    return files.map((file,i)=>{
+      const group = sceneFolders.find(g=>g.urls.includes(file.url))
+      if(!group) return row(file,i)
+      if(emitted.has(group)) return null
+      emitted.add(group)
+      const ids = files.flatMap((f,j)=>group.urls.includes(f.url)?[j]:[])
+      const visible = ids.some(j=>visibles[j]!==false)
+      const batch = (setter,v) => setter(prev=>prev.map((old,j)=>ids.includes(j)?v:old))
+      const btn = {cursor:"pointer",color:"#ddd",background:"#ffffff09",border:"1px solid #ffffff19",borderRadius:7,height:26,fontSize:12}
+      return <section key={group.index} style={{padding:8,background:"#ffffff06",border:"1px solid #ffffff18",borderRadius:12,marginBottom:8}}>
+        <div style={{display:"flex",alignItems:"center",gap:6}}>
+          <button type="button" aria-expanded={!group.closed} onClick={()=>setSceneFolders(prev=>prev.map(g=>g.index===group.index?{...g,closed:!g.closed}:g))}
+            style={{...btn,flex:1,minWidth:0,textAlign:"left",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis",fontWeight:600,background:"none",border:"none"}}>
+            {group.closed?"›":"⌄"} {group.name} · {ids.length}
+          </button>
+          <button type="button" title="Barva celé složky" style={btn} onClick={()=>setExpandedTint(v=>v===group.index?null:group.index)}>
+            <span style={{display:"block",width:15,height:14,borderRadius:4,background:colors[i]||"#aaa"}}/>
+          </button>
+          <button type="button" title={visible?"Skrýt složku":"Zobrazit složku"} style={btn} onClick={()=>batch(setVisibles,!visible)}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/>{!visible&&<path d="M2 2L22 22"/>}</svg>
+          </button>
+        </div>
+        {expandedTint===group.index && <ArtheticInlineColorPicker value={colors[i]||"#ffffff"} onChange={v=>{batch(setColors,v);batch(setVertexColors,false)}}/>}
+        {!group.closed&&<div style={{margin:"8px 0 0 5px",borderLeft:"1px solid #ffffff20",paddingLeft:6}}>{ids.map(j=>row(files[j],j))}</div>}
+      </section>
+    })
+  }
   const slidersContent = fatal ? (
     <div style={{ color: "#ff8b8b" }}>{fatal}</div>
   ) : (
     <>
       {dicomControls}
-      {files.map((f, i) => {
+      {exoPhoto && <div style={{display:"flex",gap:6,marginBottom:10}}>
+        <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,v:!p.v}))}>{exoPhoto.v?"Skrýt fotografii":"Zobrazit fotografii"}</button>
+        <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,cut:!p.cut}))}>{exoPhoto.cut?"Celá fotografie":"Výřez úst"}</button>
+      </div>}
+      {renderSceneFolders((f, i) => {
         const isTexAvailable = !!hasTexMap[f.url]
         const alignedInfo = alignedExportsByUrl[f.url] || null
         const alignedReferenceFile = alignedInfo ? files.find((item) => item.url === alignedInfo.referenceUrl) : null
@@ -19667,6 +19797,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         <AutoRotateScene enabled={!standaloneToolMode && !alignmentMode && !trimMode && !repairMode && !sliceAwaiting && !sliceDrawing && isAutoRotating} target={cameraTarget} speedFactor={spinSpeed} />
 
         <group ref={rootGroupRef}>
+        {exoPhoto && !cadStandalone && !alignmentMode && !trimMode && !repairMode && <ExoviewPhoto file={exoPhoto} />}
           <Suspense fallback={null}>
             {files.map((f, i) => (
               <AnyModel
