@@ -823,7 +823,7 @@ function SceneFolderList({files, folders, update, dropProps, colors, visible, pa
 }
 
 function SceneFilePicker({
-  dropProps, folderName,
+  dropProps, grab, folderName,
   files,
   archives,
   selected,
@@ -1047,10 +1047,9 @@ function SceneFilePicker({
                                     {att ? <label
       className={`scene-file-card${checked ? " is-selected" : ""}`}
       title={name}
-      draggable
-      {...(kind !== "dicom" && dropProps(att))}
-      onDragStart={(event) => startCardDrag(event, att, kind)}
-      onDragEnd={endCardDrag}
+      {...(kind === "dicom" || att.exo ? {
+        draggable:true, onDragStart:event=>startCardDrag(event,att,kind), onDragEnd:endCardDrag
+      } : {...dropProps(att),...grab(att,true)})}
     >
       {folderName(att) && <span className="cc-badge">{folderName(att)}</span>}
                                             <input
@@ -1408,57 +1407,90 @@ function SceneCreatorWidget({
   const derivedFlushFallbackTimerRef = React.useRef(null);
   const [selectedFiles, setSelectedFiles] = React.useState([]);
   const [folders, setFolders] = React.useState([]);
-  const rowDrag = React.useRef(null);
-  const targetNode = React.useRef(null);
-  const clearTarget = React.useCallback(() => {
-    targetNode.current?.removeAttribute("data-cc-over");
-    targetNode.current = null;
-  }, []);
-  const endRow = React.useCallback(() => { rowDrag.current = null; clearTarget(); }, [clearTarget]);
+
+  const gesture = React.useRef(null);
+  const skipClick = React.useRef(0);
+  const cancelGesture = React.useCallback(() => {
+    const drag = gesture.current;
+    if (!drag) return;
+    drag.over?.removeAttribute("data-cc-over");
+    drag.badge?.remove();
+    gesture.current = null;
+    if (drag.badge) finishSceneDrag();
+  },[finishSceneDrag]);
   React.useEffect(() => {
-    window.addEventListener("dragend",endRow);
-    window.addEventListener("blur",endRow);
+    window.addEventListener("blur",cancelGesture);
     return () => {
-      window.removeEventListener("dragend",endRow);
-      window.removeEventListener("blur",endRow);
+      window.removeEventListener("blur",cancelGesture);
+      cancelGesture();
     };
-  },[endRow]);
+  },[cancelGesture]);
   React.useEffect(() => {
     setFolders(gs => gs.every(g => g.paths.every(p => selectedFiles.some(f=>f.path===p))) ? gs : cleanFolders(gs,selectedFiles));
   },[selectedFiles]);
   const activeFolders = React.useMemo(() => folders.filter(g => g.paths.every(p => selectedFiles.some(f=>f.path===p))),[folders,selectedFiles]);
+
   function dropProps(target) {
-    function source() {
-      const current = sceneDragRef.current;
-      const f = rowDrag.current || (current?.kind !== "dicom" && current?.attachment);
-      if (!f?.path || f.exo || target.exo || target.path===f.path ||
-          folders.some(g=>g.paths.includes(f.path) && g.paths.includes(target.path))) return null;
-      return f;
+    return {"data-cc-path":target.path};
+  }
+  function grab(file,thumbnail=false) {
+    function hit(e) {
+      const el = document.elementFromPoint(e.clientX,e.clientY);
+      const node = el?.closest("[data-cc-path]");
+      const target = node && valid3DFiles.find(x=>x.path===node.dataset.ccPath);
+      if (target && !target.exo && target.path!==file.path &&
+          !folders.some(g=>g.paths.includes(file.path)&&g.paths.includes(target.path)))
+        return {node,target};
+      return {canvas:thumbnail && !!el?.closest(".scene-canvas-drop")};
     }
     return {
-      onDragOver(e) {
-        if (!source()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = rowDrag.current ? "move" : "copy";
-        if (targetNode.current!==e.currentTarget) {
-          clearTarget();
-          targetNode.current=e.currentTarget;
-          e.currentTarget.setAttribute("data-cc-over","");
+      draggable:false,
+      onDragStart:e=>e.preventDefault(),
+      onPointerDown(e) {
+        if (e.button!==0 || !e.isPrimary || e.target.closest("input,button")) return;
+        skipClick.current=0;
+        gesture.current={id:e.pointerId,x:e.clientX,y:e.clientY};
+        e.currentTarget.setPointerCapture(e.pointerId);
+      },
+      onPointerMove(e) {
+        const d=gesture.current;
+        if (!d || d.id!==e.pointerId) return;
+        if (!d.badge) {
+          if (Math.hypot(e.clientX-d.x,e.clientY-d.y)<6) return;
+          d.badge=document.createElement("div");
+          d.badge.textContent=getFileName(file);
+          d.badge.style.cssText="position:fixed;pointer-events:none;z-index:2147483647;top:0;left:0;padding:9px 13px;border:1px solid #ffffff44;background:#1f2025ed;color:white;box-shadow:0 6px 18px #0006;border-radius:10px;font:600 12px Inter,sans-serif;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+          document.body.appendChild(d.badge);
+          if (thumbnail) setDraggedSceneFile({attachment:file,kind:"model"});
+        }
+        d.badge.style.transform="translate("+(e.clientX+12)+"px,"+(e.clientY+12)+"px)";
+        const {node}=hit(e);
+        if (node!==d.over) {
+          d.over?.removeAttribute("data-cc-over");
+          d.over=node;
+          node?.setAttribute("data-cc-over","");
         }
       },
-      onDragLeave(e) {
-        if (targetNode.current===e.currentTarget && !e.currentTarget.contains(e.relatedTarget)) clearTarget();
+      onPointerUp(e) {
+        const d=gesture.current;
+        if (!d || d.id!==e.pointerId) return;
+        if (!d.badge) return cancelGesture();
+        skipClick.current=performance.now()+350;
+        const {target,canvas}=hit(e);
+        cancelGesture();
+        if (!target && !canvas) return;
+        const add=target?[target,file]:[file];
+        setSelectedFiles(prev=>[...prev,...add.filter(x=>!prev.some(y=>y.path===x.path))]);
+        if (target) setFolders(gs=>linkFolders(gs,file.path,target.path));
       },
-      onDrop(e) {
-        const f = source();
-        if (!f) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setSelectedFiles(prev=>[...prev,...[target,f].filter(x=>!prev.some(y=>y.path===x.path))]);
-        setFolders(gs=>linkFolders(gs,f.path,target.path));
-        endRow();
-        finishSceneDrag();
+      onPointerCancel:cancelGesture,
+      onLostPointerCapture:cancelGesture,
+      onClickCapture(e) {
+        if (performance.now()<skipClick.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          skipClick.current=0;
+        }
       }
     };
   }
@@ -1706,7 +1738,7 @@ function SceneCreatorWidget({
  <div className="exo-actions"><button onClick={() => convert(true)}>Použít původní scénu</button><button disabled={needs && !pending.confirmed} onClick={() => convert(false)}>Použít vybrané skeny</button></div>
  </div></div> : null;
   const tools = <><style>{`
-.case-scene-editor *{box-sizing:border-box}.case-scene-editor button{font-family:inherit;cursor:pointer}.case-scene-editor button:disabled{cursor:default}.case-scene-editor input{accent-color:#ddd}
+.case-scene-editor *{box-sizing:border-box}.case-scene-editor .scene-file-card[data-cc-path],.cc-leaf [role=button][draggable=false]{user-select:none;touch-action:pan-y}.cc-leaf [role=button][draggable=false]{touch-action:none}.case-scene-editor [data-cc-over]{outline:1px solid #97bcff!important;outline-offset:-2px;background:#6199ff24!important}.case-scene-editor button{font-family:inherit;cursor:pointer}.case-scene-editor button:disabled{cursor:default}.case-scene-editor input{accent-color:#ddd}
 .exo-mask{position:fixed;inset:0;display:grid;place-items:center;background:#0009;backdrop-filter:blur(8px);z-index:1000}
 .exo-box{background:#101011f5;border:1px solid #ffffff24;border-radius:20px;box-shadow:0 24px 80px #000b;padding:25px;position:relative;width:min(600px,96vw);max-height:92dvh;overflow:auto;color:white;font:13px/1.45 Inter,Arial,sans-serif}
 .exo-box h2{margin:8px 0 0;font-size:21px}.exo-box p,.exo-box small{color:#aaa}.exo-box button,.exo-box select,.exo-tools button{border:1px solid #ffffff20;background:#1a1a1c;color:white;border-radius:10px;padding:9px 13px;font-size:12px;font-weight:600;transition:.18s}
@@ -2172,6 +2204,7 @@ function SceneCreatorWidget({
       }}
       onSceneDragEnd={finishSceneDrag}
       dropProps={dropProps}
+      grab={grab}
       folderName={f=>activeFolders.find(g=>g.paths.includes(f.path))?.name}
       files={valid3DFiles}
       archives={dicomArchives}
@@ -2595,13 +2628,7 @@ function SceneCreatorWidget({
                                             <div
         role="button"
         tabIndex={0}
-        draggable
-      onDragStart={e=>{
-        rowDrag.current=f;
-        e.dataTransfer.effectAllowed="move";
-        e.dataTransfer.setData("application/x-arthetic-layer","layer");
-      }}
-      onDragEnd={endRow}
+      {...grab(f)}
       onClick={toggleMaterialOpen}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
