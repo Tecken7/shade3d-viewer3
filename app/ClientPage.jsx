@@ -6367,7 +6367,10 @@ function CustomCameraSetter({ camState, triggerKey, onFramed, setTarget }) {
     }
     if (camState.up) camera.up.fromArray(camState.up)
     
-    if (camState.zoom) {
+    if (camState.photoSize) {
+      const [w,h]=camState.photoSize
+      camera.zoom=.92*Math.min(size.width/w,size.height/h)
+    } else if (camState.zoom) {
        if (camState.canvasSize) {
           const savedMin = Math.min(camState.canvasSize[0], camState.canvasSize[1])
           const currentMin = Math.min(size.width, size.height)
@@ -12764,6 +12767,8 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
   }, [])
   const [didInitialFrame, setDidInitialFrame] = useState(false)
   const [exoPhoto, setExoPhoto] = useState(null)
+  const [portrait,setPortrait] = useState(null)
+  const showPortrait = !!portrait && portrait.u===exoPhoto?.u && exoPhoto.v!==false
   const [sceneFolders, setSceneFolders] = useState([])
   const [expandedTint,setExpandedTint] = useState(null)
   const editorAssets = useRef(new Map())
@@ -12802,7 +12807,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
     }
     result.files=result.files.map((file,i)=>asset(file,"model"+i))
     const photo=asset(result.exoview?.photo,"photo")
-    if(photo)setExoPhoto(photo)
+    if(photo){setExoPhoto(photo);setIsAutoRotating(false)}
     return result
   }
   function loadSceneFolders(manifest, models) {
@@ -16792,7 +16797,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             vc: x.vc !== undefined ? !!x.vc : undefined, km: !!x.km, wf: !!x.wf, gh: x.gh !== undefined ? !!x.gh : undefined
           }))
           loadSceneFolders(m, Fs)
-          applyFiles(Fs, m?.title, m?.logo?.url, m?.lights?.headlight, m?.camera, m?.viewer_state)
+          applyFiles(Fs, m?.title, m?.logo?.url, m?.lights?.headlight, m?.camera || m?.exoview?.camera, m?.viewer_state)
           applyDicomSource(m?.dicom ? { ...m.dicom, prepareSurface: false } : null, { restored: true })
           if (typeof m?.lights?.intensity === "number") setSceneIntensity(clamp01(m.lights.intensity))
           if (Array.isArray(m?.photos)) setPhotos(m.photos.map((p) => ({ u: p.u, n: p.n })))
@@ -17207,7 +17212,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       {dicomControls}
       {exoPhoto && <div style={{display:"flex",gap:6,marginBottom:10}}>
         <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,v:!p.v}))}>{exoPhoto.v?"Skrýt fotografii":"Zobrazit fotografii"}</button>
-        <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,cut:!p.cut}))}>{exoPhoto.cut?"Celá fotografie":"Výřez úst"}</button>
+        <button className="toggle" onClick={()=>setExoPhoto(p=>({...p,cut:!p.cut}))}>{exoPhoto.cut?"Původní úsměv":"3D návrh"}</button>
       </div>}
       {renderSceneFolders((f, i) => {
         const isTexAvailable = !!hasTexMap[f.url]
@@ -19797,7 +19802,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         <AutoRotateScene enabled={!standaloneToolMode && !alignmentMode && !trimMode && !repairMode && !sliceAwaiting && !sliceDrawing && isAutoRotating} target={cameraTarget} speedFactor={spinSpeed} />
 
         <group ref={rootGroupRef}>
-        {exoPhoto && !cadStandalone && !alignmentMode && !trimMode && !repairMode && <ExoviewPhoto file={exoPhoto} />}
+        {exoPhoto && !cadStandalone && !alignmentMode && !trimMode && !repairMode && <ExoviewPhoto file={exoPhoto} onPortrait={setPortrait} />}
           <Suspense fallback={null}>
             {files.map((f, i) => (
               <AnyModel
@@ -20047,7 +20052,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
 
         {frameKey && initialCameraState && !alignmentMode && (
           <CustomCameraSetter
-            camState={initialCameraState}
+            camState={showPortrait ? portrait : initialCameraState}
             triggerKey={frameKey}
             onFramed={() => setDidInitialFrame(true)}
             setTarget={setCameraTarget}
