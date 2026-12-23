@@ -11625,6 +11625,9 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
   const [wireframes, setWireframes] = useState([])
   const [ghostModes, setGhostModes] = useState([])
   const [fatal, setFatal] = useState(null)
+  const [privateEditor,setPrivateEditor]=useState(false)
+  const [editorTransfer,setEditorTransfer]=useState(null)
+  const [editorReceived,setEditorReceived]=useState(false)
   const [sceneManifestLoading, setSceneManifestLoading] = useState(true)
 
   const [dicomSource, setDicomSource] = useState(null)
@@ -16797,7 +16800,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
           const requestBust = getParam("v") || `${Date.now()}`
           const manifestUrl = `${SUPABASE_URL}/storage/v1/object/public/${PUBLIC_BUCKET}/manifests/${encodeURIComponent(manifestKey)}.json?v=${encodeURIComponent(requestBust)}`
           const stub = await fetchJSON(manifestUrl)
-          if(stub.caseCloudPrivate && getParam("mode")==="live" && window.parent!==window)return
+          if(stub.caseCloudPrivate && getParam("mode")==="live" && window.parent!==window){setPrivateEditor(true);return}
           const m = stub.caseCloudPrivate ? await getPrivateScene(resolvedScene.sceneId,manifestKey) : stub
           setCaseCloudContext({
             sceneId: resolvedScene.sceneId || getBaseCaseCloudSceneId(mId),
@@ -16965,10 +16968,18 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       const d = e.data
       const lab = getParam("exoLab") === "1"
       if (lab && (e.source !== window.parent || e.origin !== location.origin)) return
-      if (!d || d.protocolVersion === 1 || !LIVE_MSG_TYPES.has(d.type) || !d.payload) return
+
       const editor = getParam("mode")==="live" && e.source===window.parent &&
         (["https://www.arthetic.cz","https://arthetic.cz"].includes(e.origin) || /^https:\/\/project-ltknql1yvksokmjgi79a\.framercanvas\.com$/.test(e.origin))
+      if(editor && d?.type==="CC_EDITOR_TRANSFER" && getParam("m")){
+        if(d.error){setFatal("Scénu se nepodařilo načíst. Zavřete náhled a zkuste to znovu.");return}
+        if(Number.isInteger(d.done)&&Number.isInteger(d.total)&&d.done>=0&&d.done<=d.total&&d.total<=241)
+          setEditorTransfer({done:d.done,total:d.total,photo:!!d.photo})
+        return
+      }
+      if (!d || d.protocolVersion === 1 || !LIVE_MSG_TYPES.has(d.type) || !d.payload) return
       let payload = d.payload
+      if(editor && Array.isArray(payload.files) && (payload.files.length || payload.dicom || payload.exoview?.photo))setEditorReceived(true)
       if (payload.caseCloudAssets) {
         if (!editor || !Array.isArray(payload.files)) return
         const cache = editorAssets.current, keep = new Set()
@@ -17030,7 +17041,18 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
   }, [canConvertDicom, dicomVolume, dicomSettings.densityMin, dicomSettings.densityMax, dicomSettings.preset])
 
   const allLoaded = files.length > 0 && files.every(f => loadedUrls.has(f.url))
-  const sceneIsLoading = sceneManifestLoading || (files.length > 0 && !allLoaded)
+  const [failedPhoto,setFailedPhoto]=useState(null)
+  const bootSent=useRef(false)
+  const pendingPhoto=!!exoPhoto && portrait?.u!==exoPhoto.u && failedPhoto!==exoPhoto.u
+  // A private manifest is only a stub. Its assets arrive later from the case editor.
+  const waitingEditor = privateEditor && !editorReceived && !fatal
+  useEffect(()=>{
+    if(!waitingEditor)return
+    const id=setTimeout(()=>setFatal("Přenos scény byl přerušen. Zkuste ji otevřít znovu."),120000)
+    return ()=>clearTimeout(id)
+  },[waitingEditor,editorTransfer])
+  const preparingEditor = privateEditor && editorReceived && (pendingPhoto || (files.length>0 && !didInitialFrame))
+  const sceneIsLoading = sceneManifestLoading || waitingEditor || preparingEditor || (files.length > 0 && !allLoaded)
   const [sceneLoaderPhase, setSceneLoaderPhase] = useState("hidden")
   const sceneLoaderShown = useRef(false)
   useEffect(() => {
@@ -17052,9 +17074,6 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
   }, [sceneIsLoading])
   const sceneLoaderVisible = sceneIsLoading || sceneLoaderPhase !== "hidden"
   // Embedded previews keep the first-paint loader mounted through downloads and WebGL setup.
-  const [failedPhoto,setFailedPhoto]=useState(null)
-  const bootSent=useRef(false)
-  const pendingPhoto=!!exoPhoto && portrait?.u!==exoPhoto.u && failedPhoto!==exoPhoto.u
   const loadedModels=files.reduce((sum,f)=>sum+Number(loadedUrls.has(f.url)),0)
   useEffect(()=>{
     if(bootSent.current || window.parent===window || getParam("ccBoot")!=="1" || !getParam("m"))return
@@ -19655,13 +19674,16 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       )}
 
       {/* OVERLAY BĚHEM NAČÍTÁNÍ MODELŮ */}
+      {fatal && privateEditor && <div role="alert" style={{position:"absolute",top:"45%",left:"25%",right:"15%",textAlign:"center",color:"white",zIndex:10000}}>{fatal}</div>}
       {sceneLoaderVisible && !dicomLoaderVisible && (() => {
         const pendingStages = files.filter(file => !loadedUrls.has(file.url)).map(file => modelLoadStages[file.url])
         const loadStatus = !sceneIsLoading ? "Připraveno" : sceneManifestLoading ? "Načítám scénu…"
+          : waitingEditor ? (editorTransfer?.photo ? "Stahuji fotografii…" : "Stahuji soubory scény…")
+          : preparingEditor && allLoaded ? (pendingPhoto ? "Připravuji fotografii…" : "Vykresluji scénu…")
           : pendingStages.includes("optimizing") ? "Připravuji geometrii…"
           : pendingStages.includes("parsing") ? "Zpracovávám modely…"
           : pendingStages.includes("finalizing") ? "Připravuji scénu…" : "Načítám modely…"
-        const loadPercent = sceneIsLoading ? Math.round(files.reduce((sum, file) => sum + (loadedUrls.has(file.url) ? 1 : modelLoadProgress[file.url] || 0), 0) / Math.max(1, files.length) * 100) : 100
+        const loadPercent = waitingEditor ? (editorTransfer?.total ? Math.floor(100*editorTransfer.done/editorTransfer.total) : undefined) : sceneIsLoading ? Math.round(files.reduce((sum, file) => sum + (loadedUrls.has(file.url) ? 1 : modelLoadProgress[file.url] || 0), 0) / Math.max(1, files.length) * 100) : 100
         return (
           <div data-scene-loader="true" style={{
             position: "absolute", inset: 0, zIndex: 9999, background: "rgba(0,0,0,.42)",
@@ -19671,7 +19693,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             pointerEvents: sceneLoaderExiting ? "none" : "auto",
             color: "white", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif"
           }}>
-            <div role="status" aria-live="polite" aria-label={`${loadStatus} ${loadPercent} %`} style={{
+            <div role="status" aria-live="polite" aria-label={loadStatus} style={{
               boxSizing: "border-box", width: 266, maxWidth: "calc(100vw - 40px)", padding: 22, borderRadius: 16,
               background: "rgba(12,12,12,.96)", border: "1px solid rgba(255,255,255,.09)",
               boxShadow: "0 24px 70px rgba(0,0,0,.52)",
@@ -19683,12 +19705,12 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
                   <img src="/arthetic-loader-mark.svg" alt="" width={220} height={34} draggable={false}/>
                   <span className="scene-loading-mask" aria-hidden="true"><span className="scene-loading-sweep" /></span>
                 </div>
-                <div className="scene-loading-track" role="progressbar" aria-label="Načítání modelů" aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadPercent}>
-                  <span className="scene-loading-fill" style={{ transform: `scaleX(${loadPercent / 100})` }} />
+                <div className="scene-loading-track" role="progressbar" aria-label={loadStatus} aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadPercent}>
+                  <span className="scene-loading-fill" style={{ transform: `scaleX(${(loadPercent || 0) / 100})` }} />
                   <span className="scene-loading-activity" aria-hidden="true" />
                 </div>
                 <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, color: "#a3a3a3", fontSize: 10, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-                  <span>{loadStatus}</span><span style={{ flexShrink: 0 }}>{loadPercent} %</span>
+                  <span>{loadStatus}</span><span style={{ flexShrink: 0 }}>{waitingEditor ? (editorTransfer?.total ? editorTransfer.done+" / "+editorTransfer.total : "") : sceneManifestLoading ? "" : loadPercent+" %"}</span>
                 </div>
               </div>
             </div>
