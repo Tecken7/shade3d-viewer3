@@ -48,7 +48,7 @@ export function portraitCamera(sheet,u) {
     matrix:[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z+300,1]}
 }
 
-export default function ExoviewPhoto({ file, onPortrait }) {
+export default function ExoviewPhoto({ file, onPortrait, onFailure }) {
   const [asset,setAsset] = useState(null)
   useEffect(()=>{
     let active=true, texture, geometry, mouth
@@ -74,11 +74,12 @@ export default function ExoviewPhoto({ file, onPortrait }) {
       mouth=new THREE.BufferGeometry()
       mouth.setAttribute("position",new THREE.InterleavedBufferAttribute(fill,3,0))
       mouth.setAttribute("uv",new THREE.InterleavedBufferAttribute(fill,2,3))
-      onPortrait(portraitCamera(attr.array,file.u))
+      const camera=portraitCamera(attr.array,file.u)
+      if(camera)onPortrait(camera);else onFailure?.(file.u)
       setAsset({texture,geometry,mouth,u:file.u})
-    })().catch(()=>{if(active)window.parent.postMessage({type:"EXO_PHOTO_ERROR"},location.origin)})
+    })().catch(()=>{if(active)onFailure?.(file.u)})
     return ()=>{active=false;controller.abort();geometry?.dispose();mouth?.dispose();texture?.image.close();texture?.dispose()}
-  },[file.u,onPortrait])
+  },[file.u,onPortrait,onFailure])
   if(!asset||asset.u!==file.u)return null
   const alpha=file.o??1
   const smile=file.smileOpacity??1

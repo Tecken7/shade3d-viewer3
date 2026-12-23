@@ -17051,6 +17051,29 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
     return () => { clearTimeout(fade); clearTimeout(finish) }
   }, [sceneIsLoading])
   const sceneLoaderVisible = sceneIsLoading || sceneLoaderPhase !== "hidden"
+  // Embedded previews keep the first-paint loader mounted through downloads and WebGL setup.
+  const [failedPhoto,setFailedPhoto]=useState(null)
+  const bootSent=useRef(false)
+  const pendingPhoto=!!exoPhoto && portrait?.u!==exoPhoto.u && failedPhoto!==exoPhoto.u
+  const loadedModels=files.reduce((sum,f)=>sum+Number(loadedUrls.has(f.url)),0)
+  useEffect(()=>{
+    if(bootSent.current || window.parent===window || getParam("ccBoot")!=="1" || !getParam("m"))return
+    const post=phase=>{
+      const data={type:"CC_BOOT_PROGRESS",phase,loaded:loadedModels,total:files.length}
+      for(const origin of ["https://www.arthetic.cz","https://arthetic.cz"])window.parent.postMessage(data,origin)
+    }
+    if(fatal){post("error");bootSent.current=true;return}
+    if(sceneManifestLoading){post("manifest");return}
+    if(files.length&&!allLoaded){post("models");return}
+    if(pendingPhoto){post("photo");return}
+    if(sceneLoaderVisible || (files.length&&!didInitialFrame)){post("render");return}
+    let second
+    const first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>{
+      post("ready")
+      bootSent.current=true
+    })})
+    return ()=>{cancelAnimationFrame(first);cancelAnimationFrame(second)}
+  },[sceneManifestLoading,sceneLoaderVisible,allLoaded,files.length,loadedModels,didInitialFrame,pendingPhoto,fatal])
   const sceneLoaderExiting = !sceneIsLoading && sceneLoaderPhase === "exiting"
 
   const logoEl = logoCfg.url && (
@@ -19815,7 +19838,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         <AutoRotateScene enabled={!standaloneToolMode && !alignmentMode && !trimMode && !repairMode && !sliceAwaiting && !sliceDrawing && isAutoRotating} target={cameraTarget} speedFactor={spinSpeed} />
 
         <group ref={rootGroupRef}>
-        {exoPhoto && !cadStandalone && !alignmentMode && !trimMode && !repairMode && <ExoviewPhoto file={exoPhoto} onPortrait={setPortrait} />}
+        {exoPhoto && !cadStandalone && !alignmentMode && !trimMode && !repairMode && <ExoviewPhoto file={exoPhoto} onPortrait={setPortrait} onFailure={setFailedPhoto} />}
           <Suspense fallback={null}>
             {files.map((f, i) => (
               <AnyModel
