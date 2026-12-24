@@ -28,6 +28,7 @@ export function readDental(data){
   if(Array.isArray(row.colors)&&row.colors.length===3&&row.colors.every(c=>/^#[a-f0-9]{6}$/i.test(c)))p.colors=row.colors
   if(Array.isArray(row.axis)&&row.axis.length===3&&row.axis.every(Number.isFinite)&&Math.abs(Math.hypot(...row.axis)-1)<.01)p.axis=row.axis
   for(const k of channels)if(Number.isFinite(row[k]))p[k]=THREE.MathUtils.clamp(row[k],0,1)
+  if(row.enabled===false)p.enabled=false
   pairs.push([row.key,p])
  }
  return Object.fromEntries(pairs)
@@ -60,7 +61,7 @@ function projectedRange(geometry,axis){
 
 // Modify only the visual material. No texture, geometry or scan colors are overwritten.
 export function dentalMaterial(mat,mesh,profile){
- if(!mat?.isMeshStandardMaterial||!profile)return
+ if(!mat?.isMeshStandardMaterial||!profile||profile.enabled===false)return
  const prev=mat.onBeforeCompile,cache=mat.customProgramCacheKey,base=cache.call(mat)
  const rough=mat.roughness,metal=mat.metalness
  const axis=new THREE.Vector3().fromArray(profile.axis)
@@ -157,20 +158,21 @@ export function useMatch(files,settings,change,objects,bridge,colors,blocked){
  const [job,setJob]=useState(null),serial=useRef(0),origin=useRef(null)
  const keys=files.map((f,i)=>dentalKey(files,i))
  const signature=JSON.stringify(keys)
- const rows=keys.map(k=>settings[k]?.colors||null)
+ const rows=keys.map(k=>settings[k]?.enabled===false?null:settings[k]?.colors||null)
  const send=to=>window.parent.postMessage({type:"CC_MATCH_STATE",rows},to)
  useEffect(()=>{if(origin.current)send(origin.current)},[settings,signature])
  useEffect(()=>{setJob(null)},[signature,blocked])
- function apply(ids,fn){
+ function apply(ids,fn,mode=false){
   const down=new THREE.Vector3(0,-1,0)
   if(bridge.current)down.transformDirection(bridge.current.camera.matrixWorld)
   const axes=ids.map(i=>axisFor(objects.current[files[i].url],down))
   change(old=>{
    const next={...old}
    ids.forEach((i,j)=>{
+    if(mode==="solid"&&!old[keys[i]])return
     const color=colors[i]||"#e7dac0"
     const p=fn(old[keys[i]]||{...preset("match"),axis:axes[j],colors:[color,color,color]},i)
-    if(p)next[keys[i]]={...p,id:"match"}
+    if(p)next[keys[i]]={...p,id:mode?p.id:"match",enabled:mode!=="solid"}
     else delete next[keys[i]]
    })
    return next
@@ -183,6 +185,7 @@ export function useMatch(files,settings,change,objects,bridge,colors,blocked){
    return
   }
   setJob(null)
+  if(op==="solid"||op==="match")apply(ids,p=>p,op)
   if(op==="reset")apply(ids,()=>null)
   if(op==="flip")apply(ids,p=>({...p,axis:p.axis.map(v=>-v)}))
   if(op==="color"&&[0,1,2].includes(index)&&/^#[0-9a-f]{6}$/i.test(hex))
@@ -206,13 +209,29 @@ export function useMatch(files,settings,change,objects,bridge,colors,blocked){
  }}
 }
 const btn={background:"#ffffff09",color:"#eee",border:"1px solid #ffffff20",borderRadius:7,font:"600 11px system-ui",padding:"6px 9px",cursor:"pointer"}
-export function MatchRow({match,ids,Picker,children}){
+export function matchFill(match,ids,base){
+ const row=match.rows[ids[0]]
+ return row&&ids.every(i=>match.rows[i])?"linear-gradient(180deg,"+row.join(",")+")":base
+}
+export function MatchRow({match,ids,Picker,children,onSolid}){
  const [zone,setZone]=useState(null)
  const base=match.colors[ids[0]]||"#e7dac0"
  const row=ids.map(i=>match.rows[i]).find(Boolean)
+ const active=ids.every(i=>match.rows[i])
+ const mixed=!!row&&!active
+ function choose(mode){
+  setZone(null)
+  if(mode==="solid")onSolid?.()
+  match.action(ids,mode)
+ }
  return <div style={{margin:"8px 0",font:"500 11px system-ui",color:"#bbb"}}>
+ <div role="group" aria-label="Režim barvy" style={{position:"relative",display:"flex",background:"#ffffff07",border:"1px solid #ffffff14",borderRadius:10,padding:3,marginBottom:8}}>
+ <span aria-hidden style={{position:"absolute",left:3,top:3,bottom:3,width:"calc(50% - 3px)",borderRadius:7,background:"#ffffff19",boxShadow:"inset 0 0 0 1px #ffffff12",opacity:mixed?0:1,transform:active?"translateX(100%)":"translateX(0)",transition:"transform .28s cubic-bezier(.2,.8,.2,1), opacity .18s"}}/>
+ {["Solid Color","Material Match"].map((l,i)=><button type="button" key={l} aria-pressed={!mixed&&active===!!i} onClick={()=>choose(i?"match":"solid")} style={{...btn,position:"relative",flex:1,padding:"7px 0",border:0,background:"none",color:!mixed&&active===!!i?"#fff":"#aaa"}}>{l}</button>)}
+ </div>
+ {mixed?<div style={{marginBottom:7}}>Různé režimy ve složce</div>:!active?children:<>
  <div style={{display:"flex",gap:5,alignItems:"center"}}>
- <button type="button" style={{...btn,flex:1}} onClick={()=>{setZone(null);match.action(ids,"pick")}}>Material Match</button>
+ <button type="button" style={{...btn,flex:1}} onClick={()=>{setZone(null);match.action(ids,"pick")}}>Ze skenu</button>
  {row&&<><button type="button" style={btn} title="Obrátit směr" onClick={()=>match.action(ids,"flip")}>↕</button><button type="button" style={btn} onClick={()=>{setZone(null);match.action(ids,"reset")}}>Obnovit</button></>}
  </div>
  <div style={{display:"flex",gap:7,margin:"7px 0 9px"}}>{zones.map((l,i)=>
@@ -220,7 +239,8 @@ export function MatchRow({match,ids,Picker,children}){
    style={{flex:1,minWidth:0,padding:0,border:0,background:"none",cursor:"pointer",textAlign:"left",font:"inherit",color:zone===i?"white":"#bbb"}}>
    {l}<span style={{display:"block",marginTop:5,height:20,borderRadius:7,background:row?.[i]||base,boxShadow:"inset 0 0 0 1px #ffffff25",outline:zone===i?"1px solid #fff":"1px solid transparent",outlineOffset:2,transition:"outline-color .18s"}}/>
   </button>)}</div>
- {zone===null?children:<Picker key={zone} value={row?.[zone]||base} onChange={hex=>match.action(ids,"color",zone,hex)}/>}
+ {zone!==null&&<Picker key={zone} value={row?.[zone]||base} onChange={hex=>match.action(ids,"color",zone,hex)}/>}
+ </>}
  </div>
 }
 

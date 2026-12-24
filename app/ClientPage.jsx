@@ -1,5 +1,5 @@
 "use client"
-import {MatchRow,MatchPicker,useMatch,DentalBridge,dentalMaterial,dentalKey,saveDental,readDental} from "./DentalStudio"
+import {matchFill,MatchRow,MatchPicker,useMatch,DentalBridge,dentalMaterial,dentalKey,saveDental,readDental} from "./DentalStudio"
 
 import { installClickSlop } from "./viewer/click-slop.mjs"
 import ExoviewPhoto from "./ExoviewPhoto"
@@ -17297,8 +17297,8 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             style={{...btn,flex:1,minWidth:0,textAlign:"left",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis",fontWeight:600,background:"none",border:"none"}}>
             {group.closed?"›":"⌄"} {group.name} · {ids.length}
           </button>
-          <button type="button" title="Barva celé složky" style={btn} onClick={()=>setExpandedTint(v=>v===group.index?null:group.index)}>
-            <span style={{display:"block",width:15,height:14,borderRadius:4,background:colors[i]||"#aaa"}}/>
+          <button type="button" title="Barva celé složky" style={btn} onClick={()=>{if(group.closed)setSceneFolders(prev=>prev.map(g=>g.index===group.index?{...g,closed:false}:g));setExpandedTint(v=>!group.closed&&v===group.index?null:group.index)}}>
+            <span style={{display:"block",width:15,height:14,borderRadius:4,background:matchFill(match,ids,colors[i]||"#aaa")}}/>
           </button>
           <button type="button" title={visible?"Skrýt složku":"Zobrazit složku"} style={btn} onClick={()=>batch(setVisibles,!visible)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/>{!visible&&<path d="M2 2L22 22"/>}</svg>
@@ -17306,8 +17306,9 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         </div>
         {(()=>{const levels=ids.map(n=>Math.round((opacities[n]??1)*100)),lo=Math.min(...levels),hi=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(lo===hi?String(lo):lo+"–"+hi)+"%";return <div style={{display:"flex",alignItems:"center",gap:10,padding:"7px 4px 2px"}}><input className="slider" type="range" min={0} max={100} step={1} value={value} aria-label={"Krytí složky "+group.name} aria-valuetext={label} onChange={e=>batch(setOpacities,Number(e.target.value)/100)} style={{flex:1,minWidth:0,width:"100%",accentColor:"#bdbdbd",cursor:"pointer",margin:0}}/><span style={{color:"#aaa",fontSize:11,fontWeight:600,fontVariantNumeric:"tabular-nums"}}>{label}</span></div>})()}
         <FolderReveal closed={group.closed}><div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12,padding:"6px 4px 2px"}}>{["roughness","metalness"].map(key=>{const rough=key==="roughness",title=rough?"Roughness":"Metalness",levels=ids.map(n=>Math.round(((rough?roughnesses[n]:metalnesses[n])??(rough ? .42 : .51))*100)),low=Math.min(...levels),high=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(low===high?String(low):low+"–"+high)+"%";return <label key={key} style={{display:"grid",gap:4,minWidth:0,color:"#ccc",fontSize:10,fontWeight:600}}><span style={{display:"flex",justifyContent:"space-between",gap:2,flexWrap:"wrap"}}>{title}<span style={{color:"#aaa",fontVariantNumeric:"tabular-nums"}}>{label}</span></span><input type="range" min={0} max={100} step={1} value={value} aria-label={title+" – "+group.name} aria-valuetext={label} onChange={e=>batch(rough?setRoughnesses:setMetalnesses,Number(e.target.value)/100)} style={{width:"100%",minWidth:0,margin:0,accentColor:"#bdbdbd",cursor:"pointer"}}/></label>})}</div></FolderReveal>
-        <FolderReveal closed={group.closed}><MatchRow match={match} ids={ids} Picker={ArtheticInlineColorPicker}/></FolderReveal>
-        {expandedTint===group.index && <ArtheticInlineColorPicker value={colors[i]||"#ffffff"} onChange={v=>{batch(setColors,v);batch(setVertexColors,false)}}/>}
+        <FolderReveal closed={group.closed}><MatchRow match={match} ids={ids} Picker={ArtheticInlineColorPicker} onSolid={()=>{batch(setVertexColors,false);setExpandedTint(group.index)}}>
+        {expandedTint===group.index ? <ArtheticInlineColorPicker value={colors[i]||"#ffffff"} onChange={v=>{batch(setColors,v);batch(setVertexColors,false)}}/> : <button type="button" style={{...btn,width:"100%"}} onClick={()=>setExpandedTint(group.index)}>Upravit barvu</button>}
+        </MatchRow></FolderReveal>
         <FolderReveal closed={group.closed}><div style={{margin:"8px 0 0 5px",borderLeft:"1px solid #ffffff20",paddingLeft:6}}>{ids.map(j=>row(files[j],j))}</div></FolderReveal>
       </section>
     })
@@ -17390,7 +17391,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
                 display: "grid", placeItems: "stretch", transition: "border-color .16s ease, background .16s ease, transform .16s ease",
               }}
             >
-              <span style={{ width: "100%", height: "100%", borderRadius: 4, background: colors[i] ?? "#ffffff", border: "1px solid rgba(255,255,255,.14)", boxShadow: "inset 0 0 0 1px rgba(0,0,0,.12)" }} />
+              <span style={{ width: "100%", height: "100%", borderRadius: 4, background: matchFill(match,[i],colors[i] ?? "#ffffff"), border: "1px solid rgba(255,255,255,.14)", boxShadow: "inset 0 0 0 1px rgba(0,0,0,.12)" }} />
             </button>
             
             <input className="slider" type="range" min={0} max={1} step={0.01} value={opacities[i] ?? 1} onChange={(e) => { const v = parseFloat(e.target.value); setOpacities((prev) => prev.map((x, idx) => (idx === i ? v : x))) }} style={{ width: "100%", minWidth: 0, accentColor: "#bdbdbd" }} aria-label={`${f.name} opacity`} />
@@ -17532,10 +17533,10 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
               transition: "grid-template-rows .40s cubic-bezier(.2,.75,.25,1), opacity .22s .06s ease, transform .36s cubic-bezier(.2,.75,.25,1), filter .25s ease",
             }}>
               <div style={{ minHeight: 0, overflow: "hidden" }}>
-                <MatchRow match={match} ids={[i]} Picker={ArtheticInlineColorPicker}>
+                <MatchRow match={match} ids={[i]} Picker={ArtheticInlineColorPicker} onSolid={()=>setVertexColors(prev=>prev.map((v,j)=>j===i?false:v))}>
                 <ArtheticInlineColorPicker
                   value={colors[i] ?? "#ffffff"}
-                  onChange={(nextColor) => setColors((prev) => prev.map((current, idx) => idx === i ? nextColor : current))}
+                  onChange={(nextColor) => {setVertexColors(prev=>prev.map((v,j)=>j===i?false:v));setColors((prev) => prev.map((current, idx) => idx === i ? nextColor : current))}}
                 />
                 </MatchRow>
                 <div style={{
