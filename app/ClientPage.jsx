@@ -17279,6 +17279,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/>{!visible&&<path d="M2 2L22 22"/>}</svg>
           </button>
         </div>
+        {(()=>{const levels=ids.map(n=>Math.round((opacities[n]??1)*100)),lo=Math.min(...levels),hi=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(lo===hi?String(lo):lo+"–"+hi)+"%";return <div style={{display:"flex",alignItems:"center",gap:10,padding:"7px 4px 2px"}}><input className="slider" type="range" min={0} max={100} step={1} value={value} aria-label={"Krytí složky "+group.name} aria-valuetext={label} onChange={e=>batch(setOpacities,Number(e.target.value)/100)} style={{flex:1,minWidth:0,width:"100%",accentColor:"#bdbdbd",cursor:"pointer",margin:0}}/><span style={{color:"#aaa",fontSize:11,fontWeight:600,fontVariantNumeric:"tabular-nums"}}>{label}</span></div>})()}
         {expandedTint===group.index && <ArtheticInlineColorPicker value={colors[i]||"#ffffff"} onChange={v=>{batch(setColors,v);batch(setVertexColors,false)}}/>}
         {!group.closed&&<div style={{margin:"8px 0 0 5px",borderLeft:"1px solid #ffffff20",paddingLeft:6}}>{ids.map(j=>row(files[j],j))}</div>}
       </section>
