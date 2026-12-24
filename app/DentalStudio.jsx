@@ -5,6 +5,7 @@ import {useThree} from "@react-three/fiber"
 
 // Artistic approximations for preview only. All colors stored as sRGB swatches.
 const presets={
+ match:["Material Match","#d8c8ae","#e7dac0","#ced1cd",.30,0,.42,.42,.36],
  enamel:["Sklovina","#c8ab84","#e7dac0","#ced1cd",.30,0,.42,.42,.36],
  dentin:["Dentin","#b28b60","#cfaf83","#dac399",.47,0,.29,.12,.17],
  gingiva:["Gingiva","#bc6665","#cc7776","#da8a85",.41,0,.64,.18,.38],
@@ -65,7 +66,7 @@ export function dentalMaterial(mat,mesh,profile){
  const axis=new THREE.Vector3().fromArray(profile.axis)
  const span=projectedRange(mesh.geometry,axis)
  const [a,b,c]=profile.colors.map(hex=>new THREE.Color(hex))
- mat.roughness=profile.r;mat.metalness=profile.m
+ if(profile.id!=="match"){mat.roughness=profile.r;mat.metalness=profile.m}
  mat.customProgramCacheKey=()=>base+"|cc-dental-v1"
  const uniforms=uniformsCache.get(mat)||{}
  uniformsCache.set(mat,uniforms)
@@ -135,12 +136,12 @@ function pickScan(event,bridge,objects,files,visible,source){
  files.forEach((f,i)=>{
   if(visible[i]===false||(source&&source!==f.url))return
   const root=objects.current[f.url]
-  root?.traverseVisible(mesh=>{if(mesh.isMesh&&mesh.userData._originalColors)meshes.push(mesh)})
+  root?.traverseVisible(mesh=>{if(mesh.isMesh&&(mesh.userData._originalColors||mesh.geometry?.attributes?.color))meshes.push(mesh)})
  })
  const hit=ray.intersectObjects(meshes,false)[0]
- if(!hit)throw Error("Klikněte na viditelný barevný sken. Zkontrolujte výběr zdroje.")
+ if(!hit)throw Error("Tady není barevný sken. Zapněte viditelnost čelisti s barvami a klikněte na její povrch.")
  const sample=scanSample(hit)
- return {...sample,mesh:hit.object}
+ return {...sample,mesh:hit.object,local:hit.object.worldToLocal(hit.point.clone())}
 }
 function axisFor(obj,direction){
  const mesh=obj?.isMesh?obj:obj?.getObjectByProperty("isMesh",true)
@@ -149,83 +150,145 @@ function axisFor(obj,direction){
  return direction.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(mesh.matrixWorld).transpose()).normalize().toArray()
 }
 
-export default function DentalStudio({files,folders,objects,visible,bridge,settings,change,compare,setCompare,close,mobile}){
- const options=[...folders.map(g=>({label:g.name+" · "+g.urls.length,indices:files.flatMap((f,i)=>g.urls.includes(f.url)?[i]:[]),key:"g"+g.index})),...files.map((f,i)=>({label:f.name,indices:[i],key:dentalKey(files,i)}))]
- const [target,select]=useState(""),[source,setSource]=useState(""),[mode,start]=useState(0),[samples,collect]=useState([]),[message,notify]=useState("")
- const chosen=options.find(o=>o.key===target)||options[0]
- const ids=chosen.indices
- const profiles=ids.map(i=>settings[dentalKey(files,i)])
- const current=profiles.find(Boolean)
- const labels=["Krček","Tělo","Incize"]
- const cancel=()=>{start(0);collect([]);notify("")}
- useEffect(()=>{
-  const esc=e=>{if(e.key==="Escape"){if(mode)cancel();else close()}}
-  window.addEventListener("keydown",esc)
-  return ()=>window.removeEventListener("keydown",esc)
- })
- function apply(fn){
-  const next={...settings}
-  ids.forEach(i=>{
-   const key=dentalKey(files,i)
-   const down=new THREE.Vector3(0,-1,0).transformDirection(bridge.current.camera.matrixWorld)
-   const axis=axisFor(objects.current[files[i].url],down)
-   const p=fn(next[key]||{...preset("enamel"),axis},axis,i)
-   if(p)next[key]=p
-   else delete next[key]
+
+const zones=["Krček","Tělo","Incize"]
+const hosts=["https://www.arthetic.cz","https://arthetic.cz"]
+export function useMatch(files,settings,change,objects,bridge,colors,blocked){
+ const [job,setJob]=useState(null),serial=useRef(0),origin=useRef(null)
+ const keys=files.map((f,i)=>dentalKey(files,i))
+ const signature=JSON.stringify(keys)
+ const rows=keys.map(k=>settings[k]?.colors||null)
+ const send=to=>window.parent.postMessage({type:"CC_MATCH_STATE",rows},to)
+ useEffect(()=>{if(origin.current)send(origin.current)},[settings,signature])
+ useEffect(()=>{setJob(null)},[signature,blocked])
+ function apply(ids,fn){
+  const down=new THREE.Vector3(0,-1,0)
+  if(bridge.current)down.transformDirection(bridge.current.camera.matrixWorld)
+  const axes=ids.map(i=>axisFor(objects.current[files[i].url],down))
+  change(old=>{
+   const next={...old}
+   ids.forEach((i,j)=>{
+    const color=colors[i]||"#e7dac0"
+    const p=fn(old[keys[i]]||{...preset("match"),axis:axes[j],colors:[color,color,color]},i)
+    if(p)next[keys[i]]={...p,id:"match"}
+    else delete next[keys[i]]
+   })
+   return next
   })
-  cancel();setCompare(false);change(next)
  }
- function pick(e){
-  e.stopPropagation();e.preventDefault()
-  if(e.button!==0)return
-  try{
-   const hit=pickScan(e,bridge,objects,files,visible,source)
-   if(samples.length&&samples[0].mesh!==hit.mesh)throw Error("Všechny tři body vyberte na stejném skenu.")
-   const list=[...samples,hit]
-   if(list.length<mode){collect(list);notify("");return}
-   const direction=hit.point.clone().sub(list[0].point)
-   if(mode===3&&direction.length()<.1)throw Error("Vyberte incizi dál od krčku.")
-   apply((p,axis,i)=>({...p,colors:mode===1?Array(3).fill(hit.hex):list.map(x=>x.hex),axis:mode===1?p.axis:axisFor(objects.current[files[i].url],direction)}))
-   notify("Přeneseno · "+list.map(x=>x.hex).join("  "))
-  }catch(err){notify(err.message)}
+ function action(ids,op,index,hex){
+  if(!Array.isArray(ids)||!ids.length||!ids.every(i=>Number.isInteger(i)&&files[i]))return
+  if(op==="pick"){
+   setJob({ids,serial:++serial.current,blocked})
+   return
+  }
+  setJob(null)
+  if(op==="reset")apply(ids,()=>null)
+  if(op==="flip")apply(ids,p=>({...p,axis:p.axis.map(v=>-v)}))
+  if(op==="color"&&[0,1,2].includes(index)&&/^#[0-9a-f]{6}$/i.test(hex))
+   apply(ids,p=>({...p,colors:p.colors.map((c,j)=>index===j?hex:c)}))
  }
- return <>
- <style>{`
- .cc-dent{position:absolute;z-index:64;top:12px;right:80px;width:min(298px,calc(100% - 96px));box-sizing:border-box;max-height:calc(100% - 24px);overflow:auto;overscroll-behavior:contain;border:1px solid #ffffff21;border-radius:16px;background:#101012f5;color:#f6f6f8;box-shadow:0 12px 48px #0006;backdrop-filter:blur(18px);font:500 12px/1.45 system-ui;padding:14px;scrollbar-width:thin;color-scheme:dark}
- .cc-dent .row{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0}
- .cc-dent button,.cc-dent select{background:#ffffff09;color:inherit;border:1px solid #ffffff18;cursor:pointer;padding:7px;border-radius:8px;font:inherit;transition:background .18s}
- .cc-dent button:hover,.cc-dent button[aria-pressed=true]{background:#ffffff20;border-color:#ffffff60}
- .cc-dent select{width:100%;margin:4px 0;background:#202023}
- .cc-dent small{display:block;color:#b1b1b8;font-size:11px;margin:6px 0}
- .cc-dent input{accent-color:#e8e8ed;cursor:pointer;min-width:0;margin:0;width:100%;display:block}
- .cc-dent label{font-size:11px;flex:1}
- .cc-dent hr{border:0;border-top:1px solid #ffffff18;margin:12px 0}
- .cc-dent b{font-weight:620;font-size:13px}
- .cc-dent button:disabled{opacity:.45}
- `}</style>
- {mode>0&&<div onPointerDown={pick} style={{position:"absolute",inset:0,zIndex:63,touchAction:"none",cursor:"crosshair"}}/>}
- <section className="cc-dent" style={mobile?{right:8,top:"auto",bottom:8,width:"calc(100% - 16px)",maxHeight:"45%"}:{}} onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
- <div className="row"><b>Dentální materiály</b><button onClick={close} aria-label="Zavřít materiály">✕</button></div>
- {mode>0?<><b>{mode===1?"Klikněte na sken":(samples.length+1)+" / 3 · "+labels[samples.length]}</b>
- <small>{chosen.label} · Vyberte vzorek na barevném skenu.</small>
- {samples.map((s,i)=><span key={i} style={{color:s.hex}}>● {labels[i]} </span>)}
- <button onClick={cancel}>Zrušit</button></>:<>
- <select aria-label="Soubor nebo složka" value={chosen.key} onChange={e=>{select(e.target.value);cancel();setCompare(false)}}>{options.map(o=><option key={o.key} value={o.key}>{o.label}</option>)}</select>
- <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:5,marginTop:6}}>
- {Object.entries(presets).map(([id,p])=><button key={id} style={{textAlign:"left"}} aria-pressed={profiles.every(v=>v?.id===id)} onClick={()=>apply((_,axis)=>({...preset(id),axis}))}><span style={{color:p[2]}}>● </span>{p[0]}</button>)}
+ useEffect(()=>{
+  function receive(e){
+   if(e.source!==window.parent||window.parent===window||!hosts.includes(e.origin)||e.data?.type!=="CC_MATCH")return
+   origin.current=e.origin
+   const {ids,op,index,hex}=e.data
+   if(op==="read")send(e.origin)
+   else action(ids,op,index,hex)
+  }
+  window.addEventListener("message",receive)
+  return ()=>window.removeEventListener("message",receive)
+ })
+ return {files,rows,colors,action,job,close:()=>setJob(null),finish:(samples)=>{
+  const direction=samples[2].point.clone().sub(samples[0].point)
+  apply(job.ids,(p,i)=>({...p,colors:samples.map(x=>x.hex),axis:axisFor(objects.current[files[i].url],direction)}))
+  setJob(null)
+ }}
+}
+const btn={background:"#ffffff09",color:"#eee",border:"1px solid #ffffff20",borderRadius:7,font:"600 11px system-ui",padding:"6px 9px",cursor:"pointer"}
+export function MatchRow({match,ids}){
+ const row=ids.map(i=>match.rows[i]).find(Boolean)
+ return <div style={{margin:"8px 0",font:"500 11px system-ui",color:"#bbb"}}>
+ <div style={{display:"flex",gap:5,alignItems:"center"}}>
+ <button type="button" style={{...btn,flex:1}} onClick={()=>match.action(ids,"pick")}>Material Match</button>
+ {row&&<><button type="button" style={btn} title="Obrátit směr" onClick={()=>match.action(ids,"flip")}>↕</button><button type="button" style={btn} onClick={()=>match.action(ids,"reset")}>Obnovit</button></>}
  </div>
- {current&&<><div className="row"><button aria-pressed={compare} onClick={()=>setCompare(!compare)}>{compare?"Zobrazit úpravy":"Porovnat s originálem"}</button><button onClick={()=>apply(()=>null)}>Obnovit</button></div>
- <small>{compare?"Dočasně vidíte originál celé scény. Uloží se upravené materiály.":"Materiál má přednost před TEX, barvou, drsností a kovovostí v seznamu."}</small></>}
- <hr/><b>Material Match</b>
- <select aria-label="Zdroj barvy" value={source} onChange={e=>setSource(e.target.value)}><option value="">Viditelné barevné skeny</option>{files.map((f,i)=><option key={i} value={f.url}>{f.name}</option>)}</select>
- <div className="row">{[1,3].map(n=><button key={n} style={{flex:1}} onClick={()=>{cancel();start(n);setCompare(false)}}>{n===1?"1 bod · odstín":"3 body · přechod"}</button>)}</div>
- {current&&<>
- <div className="row">{labels.map((l,i)=><label key={l}>{l}<input type="color" value={current.colors[i]} onChange={e=>apply(p=>({...p,colors:p.colors.map((c,j)=>i===j?e.target.value:c)}))}/></label>)}<button title="Obrátit směr pro dolní zuby" onClick={()=>apply(p=>({...p,axis:p.axis.map(v=>-v)}))}>↕</button></div>
- <hr/>
- {channels.map((k,i)=><label key={k}><span className="row">{["Drsnost","Kovovost","Rozptyl světla · SSS","Prosvítání hrany","Lesk"][i]}<span>{profiles.every(p=>p?.[k]===current[k])?Math.round(current[k]*100)+" %":"různé"}</span></span><input type="range" min="0" max="100" value={Math.round(current[k]*100)} onChange={e=>apply(p=>({...p,[k]:+e.target.value/100}))}/></label>)}
- </>}
- </>}
- <small role="status">{message}</small><small>Vizuální simulace bez kalibrace odstínu.</small>
- </section></>
+ <div style={{display:"flex",gap:6,marginTop:5}}>{zones.map((l,i)=><label style={{flex:1,minWidth:0}} key={l}>{l}<input type="color" style={{display:"block",width:"100%",height:24,cursor:"pointer",background:"transparent",border:0,padding:0}} value={row?.[i]||match.colors[ids[0]]||"#e7dac0"} onChange={e=>match.action(ids,"color",i,e.target.value)}/></label>)}</div></div>
+}
+
+export function MatchPicker({match,objects,visible,bridge}){
+ const [samples,set]=useState([]),[error,warn]=useState(""),[edit,select]=useState(null)
+ const drag=useRef(null),dots=useRef([]),surface=useRef(null)
+ const idx=edit??samples.length
+ useEffect(()=>{
+  const key=e=>{if(e.key==="Escape")match.close()}
+  window.addEventListener("keydown",key)
+  return ()=>window.removeEventListener("keydown",key)
+ },[])
+ useEffect(()=>{
+  let frame
+  function move(){
+   frame=requestAnimationFrame(move)
+   if(!bridge.current||!surface.current)return
+   const {canvas,camera}=bridge.current,r=canvas.getBoundingClientRect(),box=surface.current.getBoundingClientRect()
+   samples.forEach((s,i)=>{
+    const el=dots.current[i]
+    if(!el)return
+    const v=s.mesh.localToWorld(s.local.clone()).project(camera)
+    el.style.transform="translate(-50%,-50%) translate("+(r.left-box.left+(v.x+1)*r.width/2)+"px,"+(r.top-box.top+(1-v.y)*r.height/2)+"px)"
+    el.style.visibility=Math.abs(v.z)<=1?"visible":"hidden"
+   })
+  }
+  move()
+  return ()=>cancelAnimationFrame(frame)
+ },[samples])
+ function place(e,n){
+  if(n>2||match.job.blocked)return
+  try{
+   if(!bridge.current)throw Error("Počkejte na načtení scény.")
+   const hit=pickScan(e,bridge,objects,match.files,visible,"")
+   if(samples.some((s,j)=>j!==n&&s.point.distanceTo(hit.point)<.05))throw Error("Body musí být od sebe dál.")
+   const next=[...samples];next[n]=hit
+   set(next);select(null);warn("")
+  }catch(err){warn(err.message)}
+ }
+ function end(e){
+  const d=drag.current
+  if(!d||d.id!==e.pointerId)return
+  drag.current=null
+  if(d.marker&&!d.moved){select(d.n);warn("");return}
+  place(e,d.n)
+ }
+ const title=match.job.blocked?"Nejdřív ukončete analýzu nebo úpravu modelu.":idx<3?(idx+1)+" / 3 · "+zones[idx]+" — klikněte na barevný sken":"Přetáhněte body pro doladění"
+ return <>
+ <div ref={surface} style={{position:"absolute",inset:0,zIndex:63,touchAction:"none",cursor:idx===3?"default":"crosshair"}}
+ onPointerDown={e=>{
+   if(e.button!==0||drag.current)return
+   e.preventDefault();e.stopPropagation()
+   const marker=e.target.closest("[data-zone]")
+   const n=marker?Number(marker.dataset.zone):idx
+   if(n>2)return
+   drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,n,marker}
+   e.currentTarget.setPointerCapture(e.pointerId)
+ }}
+ onPointerMove={e=>{
+  const d=drag.current
+  if(!d?.marker||d.id!==e.pointerId||Math.hypot(e.clientX-d.x,e.clientY-d.y)<2)return
+  d.moved=true
+  if(e.timeStamp-(d.last||0)>45){place(e,d.n);d.last=e.timeStamp}
+ }}
+ onPointerUp={end} onPointerCancel={()=>drag.current=null}
+ onWheel={e=>{const c=bridge.current?.canvas;if(c)c.dispatchEvent(new WheelEvent("wheel",{clientX:e.clientX,clientY:e.clientY,deltaY:e.deltaY,deltaMode:e.deltaMode,bubbles:true,cancelable:true}))}}>
+ {samples.map((s,i)=><span key={i} data-zone={i} ref={el=>dots.current[i]=el} title={zones[i]+" · "+s.hex} style={{position:"absolute",top:0,left:0,width:18,height:18,display:"grid",placeItems:"center",font:"bold 11px system-ui",color:"white",textShadow:"0 1px 3px black,0 0 2px black",border:"2px solid white",borderRadius:"50%",boxShadow:"0 1px 6px #000b,inset -3px -4px 5px #0006",background:"radial-gradient(circle at 30% 20%,white,transparent 42%),"+s.hex,pointerEvents:samples.length===3?"auto":"none",cursor:"grab",userSelect:"none"}}>{i+1}</span>)}
+ </div>
+ <div style={{position:"absolute",zIndex:65,left:"50%",transform:"translateX(-50%)",top:12,border:"1px solid #ffffff26",borderRadius:14,background:"#111115f5",boxShadow:"0 8px 32px #0007",padding:12,width:"min(370px,88%)",textAlign:"center",font:"500 12px/1.5 system-ui",color:"#eee"}}>
+ <div role="status">{title}</div>
+ {error&&<div role="alert" style={{color:"#ffb595"}}>{error}</div>}
+ <div style={{display:"flex",gap:5,margin:"8px 0"}}>{zones.map((l,i)=><button type="button" key={l} disabled={i>samples.length} style={{...btn,flex:1,borderColor:i===idx?"#91b5ff":"#ffffff22",opacity:i>samples.length?.5:1}} onClick={()=>{select(i);warn("")}}><span style={{color:samples[i]?.hex||"#777"}}>{samples[i]?"●":"○"}</span> {l}</button>)}</div>
+ <div style={{display:"flex",gap:5,justifyContent:"center"}}>
+ <button type="button" style={btn} onClick={match.close}>Zrušit</button>
+ {samples.length>0&&<button type="button" style={btn} onClick={()=>{set(samples.slice(0,-1));select(null);warn("")}}>Zpět</button>}
+ {samples.length===3&&<button type="button" style={{...btn,background:"#406ce6"}} onClick={()=>match.finish(samples)}>Použít</button>}
+ </div></div></>
 }
 
