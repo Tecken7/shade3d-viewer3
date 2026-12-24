@@ -6294,7 +6294,7 @@ function RightButtonPan({ setTarget, trackballRef, onInteractionChange }) {
 }
 
 /* ---------- AutoCenter & AutoFrame ---------- */
-function AutoCenterAndFrame({ rootRef, triggerKey, onFramed, margin = 1.12, isMobile = false, desktopScale = 1.0, mobileScale = 1.0, centerMode = "combined", setTarget, orientDental = false }) {
+function AutoCenterAndFrame({ footerSpace = 0, rootRef, triggerKey, onFramed, margin = 1.12, isMobile = false, desktopScale = 1.0, mobileScale = 1.0, centerMode = "combined", setTarget, orientDental = false }) {
   const { camera, size } = useThree()
   
   useEffect(() => {
@@ -6335,6 +6335,8 @@ function AutoCenterAndFrame({ rootRef, triggerKey, onFramed, margin = 1.12, isMo
     const zoomX = size.width / (objW * margin)
     const zoomY = size.height / (objH * margin)
     let newZoom = Math.min(zoomX, zoomY) * (isMobile ? mobileScale : desktopScale)
+
+    if (footerSpace > 0) newZoom = Math.min(newZoom, (size.height - 2 * Math.min(footerSpace, size.height * .32)) / objH)
 
     const depth = Math.max(dims2.z, Math.max(dims2.x, dims2.y) * 0.75) || 1
     const safeDist = depth * 10
@@ -17124,7 +17126,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
       right: logoCfg.pos === "br" ? 12 : "auto",
       transform: `${logoCfg.pos === "bc" ? "translateX(-50%) " : ""}translateY(${(sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? 5 : 0}px)`,
       transition: (sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? "none" : "opacity .48s ease-in, transform .48s ease-in",
-      width: logoCfg.width, opacity: (sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? 0 : logoCfg.opacity, zIndex: 2,
+      width: logoCfg.width, opacity: (sceneLoaderVisible || dicomLoaderVisible || comparisonLoaderVisible || occlusionLoaderVisible) ? 0 : logoCfg.opacity, zIndex: 0,
       pointerEvents: "none", userSelect: "none", filter: "drop-shadow(0 0 1px rgba(0,0,0,.25))",
     }}/>
   )
@@ -17280,6 +17282,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
           </button>
         </div>
         {(()=>{const levels=ids.map(n=>Math.round((opacities[n]??1)*100)),lo=Math.min(...levels),hi=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(lo===hi?String(lo):lo+"–"+hi)+"%";return <div style={{display:"flex",alignItems:"center",gap:10,padding:"7px 4px 2px"}}><input className="slider" type="range" min={0} max={100} step={1} value={value} aria-label={"Krytí složky "+group.name} aria-valuetext={label} onChange={e=>batch(setOpacities,Number(e.target.value)/100)} style={{flex:1,minWidth:0,width:"100%",accentColor:"#bdbdbd",cursor:"pointer",margin:0}}/><span style={{color:"#aaa",fontSize:11,fontWeight:600,fontVariantNumeric:"tabular-nums"}}>{label}</span></div>})()}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12,padding:"6px 4px 2px"}}>{["roughness","metalness"].map(key=>{const rough=key==="roughness",title=rough?"Roughness":"Metalness",levels=ids.map(n=>Math.round(((rough?roughnesses[n]:metalnesses[n])??(rough ? .42 : .51))*100)),low=Math.min(...levels),high=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(low===high?String(low):low+"–"+high)+"%";return <label key={key} style={{display:"grid",gap:4,minWidth:0,color:"#ccc",fontSize:10,fontWeight:600}}><span style={{display:"flex",justifyContent:"space-between",gap:2,flexWrap:"wrap"}}>{title}<span style={{color:"#aaa",fontVariantNumeric:"tabular-nums"}}>{label}</span></span><input type="range" min={0} max={100} step={1} value={value} aria-label={title+" – "+group.name} aria-valuetext={label} onChange={e=>batch(rough?setRoughnesses:setMetalnesses,Number(e.target.value)/100)} style={{width:"100%",minWidth:0,margin:0,accentColor:"#bdbdbd",cursor:"pointer"}}/></label>})}</div>
         {expandedTint===group.index && <ArtheticInlineColorPicker value={colors[i]||"#ffffff"} onChange={v=>{batch(setColors,v);batch(setVertexColors,false)}}/>}
         {!group.closed&&<div style={{margin:"8px 0 0 5px",borderLeft:"1px solid #ffffff20",paddingLeft:6}}>{ids.map(j=>row(files[j],j))}</div>}
       </section>
@@ -20121,6 +20124,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
             triggerKey={frameKey}
             onFramed={() => setDidInitialFrame(true)}
             margin={1.12}
+            footerSpace={logoCfg.url && !alignmentMode && !standaloneToolMode && !dicomLayoutActive ? Math.ceil(logoCfg.width * 91 / 224) + 23 : 0}
             isMobile={isMobile}
             desktopScale={1.0}
             mobileScale={1.0}
