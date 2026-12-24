@@ -17306,7 +17306,7 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
         </div>
         {(()=>{const levels=ids.map(n=>Math.round((opacities[n]??1)*100)),lo=Math.min(...levels),hi=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(lo===hi?String(lo):lo+"–"+hi)+"%";return <div style={{display:"flex",alignItems:"center",gap:10,padding:"7px 4px 2px"}}><input className="slider" type="range" min={0} max={100} step={1} value={value} aria-label={"Krytí složky "+group.name} aria-valuetext={label} onChange={e=>batch(setOpacities,Number(e.target.value)/100)} style={{flex:1,minWidth:0,width:"100%",accentColor:"#bdbdbd",cursor:"pointer",margin:0}}/><span style={{color:"#aaa",fontSize:11,fontWeight:600,fontVariantNumeric:"tabular-nums"}}>{label}</span></div>})()}
         <FolderReveal closed={group.closed}><div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12,padding:"6px 4px 2px"}}>{["roughness","metalness"].map(key=>{const rough=key==="roughness",title=rough?"Roughness":"Metalness",levels=ids.map(n=>Math.round(((rough?roughnesses[n]:metalnesses[n])??(rough ? .42 : .51))*100)),low=Math.min(...levels),high=Math.max(...levels),value=Math.round(levels.reduce((a,b)=>a+b,0)/levels.length),label=(low===high?String(low):low+"–"+high)+"%";return <label key={key} style={{display:"grid",gap:4,minWidth:0,color:"#ccc",fontSize:10,fontWeight:600}}><span style={{display:"flex",justifyContent:"space-between",gap:2,flexWrap:"wrap"}}>{title}<span style={{color:"#aaa",fontVariantNumeric:"tabular-nums"}}>{label}</span></span><input type="range" min={0} max={100} step={1} value={value} aria-label={title+" – "+group.name} aria-valuetext={label} onChange={e=>batch(rough?setRoughnesses:setMetalnesses,Number(e.target.value)/100)} style={{width:"100%",minWidth:0,margin:0,accentColor:"#bdbdbd",cursor:"pointer"}}/></label>})}</div></FolderReveal>
-        <FolderReveal closed={group.closed}><MatchRow match={match} ids={ids}/></FolderReveal>
+        <FolderReveal closed={group.closed}><MatchRow match={match} ids={ids} Picker={ArtheticInlineColorPicker}/></FolderReveal>
         {expandedTint===group.index && <ArtheticInlineColorPicker value={colors[i]||"#ffffff"} onChange={v=>{batch(setColors,v);batch(setVertexColors,false)}}/>}
         <FolderReveal closed={group.closed}><div style={{margin:"8px 0 0 5px",borderLeft:"1px solid #ffffff20",paddingLeft:6}}>{ids.map(j=>row(files[j],j))}</div></FolderReveal>
       </section>
@@ -17532,11 +17532,12 @@ export default function ClientPage({ forceCadMode = false, forceAlignmentDemo = 
               transition: "grid-template-rows .40s cubic-bezier(.2,.75,.25,1), opacity .22s .06s ease, transform .36s cubic-bezier(.2,.75,.25,1), filter .25s ease",
             }}>
               <div style={{ minHeight: 0, overflow: "hidden" }}>
-                <MatchRow match={match} ids={[i]}/>
+                <MatchRow match={match} ids={[i]} Picker={ArtheticInlineColorPicker}>
                 <ArtheticInlineColorPicker
                   value={colors[i] ?? "#ffffff"}
                   onChange={(nextColor) => setColors((prev) => prev.map((current, idx) => idx === i ? nextColor : current))}
                 />
+                </MatchRow>
                 <div style={{
                   display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12,
                   marginTop: 10, padding: "11px 3px 2px", borderTop: "1px solid rgba(255,255,255,.07)",

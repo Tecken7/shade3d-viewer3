@@ -206,14 +206,22 @@ export function useMatch(files,settings,change,objects,bridge,colors,blocked){
  }}
 }
 const btn={background:"#ffffff09",color:"#eee",border:"1px solid #ffffff20",borderRadius:7,font:"600 11px system-ui",padding:"6px 9px",cursor:"pointer"}
-export function MatchRow({match,ids}){
+export function MatchRow({match,ids,Picker,children}){
+ const [zone,setZone]=useState(null)
+ const base=match.colors[ids[0]]||"#e7dac0"
  const row=ids.map(i=>match.rows[i]).find(Boolean)
  return <div style={{margin:"8px 0",font:"500 11px system-ui",color:"#bbb"}}>
  <div style={{display:"flex",gap:5,alignItems:"center"}}>
- <button type="button" style={{...btn,flex:1}} onClick={()=>match.action(ids,"pick")}>Material Match</button>
- {row&&<><button type="button" style={btn} title="Obrátit směr" onClick={()=>match.action(ids,"flip")}>↕</button><button type="button" style={btn} onClick={()=>match.action(ids,"reset")}>Obnovit</button></>}
+ <button type="button" style={{...btn,flex:1}} onClick={()=>{setZone(null);match.action(ids,"pick")}}>Material Match</button>
+ {row&&<><button type="button" style={btn} title="Obrátit směr" onClick={()=>match.action(ids,"flip")}>↕</button><button type="button" style={btn} onClick={()=>{setZone(null);match.action(ids,"reset")}}>Obnovit</button></>}
  </div>
- <div style={{display:"flex",gap:6,marginTop:5}}>{zones.map((l,i)=><label style={{flex:1,minWidth:0}} key={l}>{l}<input type="color" style={{display:"block",width:"100%",height:24,cursor:"pointer",background:"transparent",border:0,padding:0}} value={row?.[i]||match.colors[ids[0]]||"#e7dac0"} onChange={e=>match.action(ids,"color",i,e.target.value)}/></label>)}</div></div>
+ <div style={{display:"flex",gap:7,margin:"7px 0 9px"}}>{zones.map((l,i)=>
+  <button type="button" key={l} aria-pressed={zone===i} onClick={()=>setZone(zone===i?null:i)}
+   style={{flex:1,minWidth:0,padding:0,border:0,background:"none",cursor:"pointer",textAlign:"left",font:"inherit",color:zone===i?"white":"#bbb"}}>
+   {l}<span style={{display:"block",marginTop:5,height:20,borderRadius:7,background:row?.[i]||base,boxShadow:"inset 0 0 0 1px #ffffff25",outline:zone===i?"1px solid #fff":"1px solid transparent",outlineOffset:2,transition:"outline-color .18s"}}/>
+  </button>)}</div>
+ {zone===null?children:<Picker key={zone} value={row?.[zone]||base} onChange={hex=>match.action(ids,"color",zone,hex)}/>}
+ </div>
 }
 
 export function MatchPicker({match,objects,visible,bridge}){
